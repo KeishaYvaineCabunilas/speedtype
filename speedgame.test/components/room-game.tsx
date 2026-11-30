@@ -1,0 +1,810 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { PupMark } from "@/components/home-screen";
+import {
+  calculateMetrics,
+  makeRoomCode,
+  normalizeRoomCode,
+  parseRaceMessage,
+  PASSAGES,
+  ROOM_CODE_PATTERN,
+  type PlayerPresence,
+  type RaceFinish,
+  type RaceMessage,
+  type RaceMetrics,
+  type RoomPhase,
+} from "@/lib/game";
+import { getSupabaseClient } from "@/lib/supabase";
+
+type PlayerProgress = RaceMetrics & { updatedAt: number };
+
+export function RoomGame({ code: rawCode }: { code: string }) {
+  const router = useRouter();
+  const code = normalizeRoomCode(rawCode);
+  const supabase = useMemo(() => getSupabaseClient(), []);
+  const [nickname, setNickname] = useState("PuddingPal");
+  const [participantId, setParticipantId] = useState("");
+  const [isHost, setIsHost] = useState(false);
+  const [players, setPlayers] = useState<PlayerPresence[]>([]);
+  const [phase, setPhase] = useState<RoomPhase>("connecting");
+  const [notice, setNotice] = useState("");
+  const [passage, setPassage] = useState("");
+  const [roundId, setRoundId] = useState("");
+  const [countdownAt, setCountdownAt] = useState(0);
+  const [goVisible, setGoVisible] = useState(false);
+  const [typedText, setTypedText] = useState("");
+  const [clockNow, setClockNow] = useState(0);
+  const [progress, setProgress] = useState<Record<string, PlayerProgress>>({});
+  const [finishes, setFinishes] = useState<Record<string, RaceFinish>>({});
+  const [copied, setCopied] = useState(false);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const roundIdRef = useRef("");
+  const lastBroadcastAt = useRef(0);
+  const countdownScheduled = useRef(false);
+  const finishedRef = useRef(false);
+  const typedRef = useRef(typedText);
+  const playersRef = useRef(players);
+  const phaseRef = useRef(phase);
+
+  useEffect(() => {
+    setParticipantId(crypto.randomUUID());
+    setNickname(window.sessionStorage.getItem("pudding-racer:nickname") || "PuddingPal");
+    setIsHost(new URLSearchParams(window.location.search).get("create") === "1");
+  }, []);
+
+  useEffect(() => {
+    typedRef.current = typedText;
+  }, [typedText]);
+
+  useEffect(() => {
+    playersRef.current = players;
+  }, [players]);
+
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
+  const send = useCallback((message: RaceMessage) => {
+    const channel = channelRef.current;
+    if (!channel) return;
+    void channel.send({ type: "broadcast", event: "game", payload: message }).then((status) => {
+      if (status !== "ok") setNotice("A live update could not be sent. Check your connection.");
+    });
+  }, []);
+
+  const trackPresence = useCallback(
+    async (ready: boolean) => {
+      const channel = channelRef.current;
+      if (!channel || !participantId) return;
+      const status = await channel.track({ participantId, nickname, ready, host: isHost });
+      if (status !== "ok") setNotice("Your ready status could not be updated. Please try again.");
+    },
+    [isHost, nickname, participantId],
+  );
+
+  useEffect(() => {
+    if (!ROOM_CODE_PATTERN.test(code)) {
+      setPhase("error");
+      setNotice("That room code is not valid. Room codes use four letters or numbers.");
+      return;
+    }
+    if (!participantId) return;
+    if (!supabase) {
+      setPhase("error");
+      setNotice("Realtime is not configured yet. Add the Supabase URL and anon key to your environment.");
+      return;
+    }
+
+    let active = true;
+    let missingRoomTimer: ReturnType<typeof setTimeout> | undefined;
+    const channel = supabase.channel(`typing-racer:${code}`, {
+      config: { presence: { key: participantId } },
+    });
+    channelRef.current = channel;
+
+    const syncPlayers = () => {
+      const presence = channel.presenceState<PlayerPresence>();
+      const unique = new Map<string, PlayerPresence>();
+      Object.values(presence).flat().forEach((player) => {
+        if (player.participantId && !unique.has(player.participantId)) {
+          unique.set(player.participantId, player);
+        }
+      });
+      const current = Array.from(unique.values()).slice(0, 3);
+      const hadOpponent = playersRef.current.some((player) => player.participantId !== participantId);
+      const hasOpponent = current.some((player) => player.participantId !== participantId);
+      setPlayers(current);
+
+      if (current.length > 2) {
+        setPhase("error");
+        setNotice("This race already has two players. Ask your pal for another room.");
+      }
+      if (
+        hadOpponent &&
+        !hasOpponent &&
+        (phaseRef.current === "countdown" || phaseRef.current === "racing")
+      ) {
+        setNotice("Your pal disconnected, so this round has ended.");
+        setPhase("results");
+      }
+    };
+
+    channel.on("presence", { event: "sync" }, syncPlayers);
+    channel.on("broadcast", { event: "game" }, ({ payload }) => {
+      const message = parseRaceMessage(payload, code);
+      if (!message || message.senderId === participantId) return;
+      if (message.type === "countdown") {
+        roundIdRef.current = message.roundId;
+        setRoundId(message.roundId);
+        setPassage(message.passage);
+        setCountdownAt(message.startAt);
+        setTypedText("");
+        typedRef.current = "";
+        setProgress({});
+        setFinishes({});
+        finishedRef.current = false;
+        setPhase("countdown");
+        setNotice("");
+      } else if (message.type === "progress" && message.roundId === roundIdRef.current) {
+        setProgress((current) => ({
+          ...current,
+          [message.senderId]: { ...message.metrics, updatedAt: Date.now() },
+        }));
+      } else if (message.type === "finish" && message.roundId === roundIdRef.current) {
+        const result: RaceFinish = {
+          participantId: message.senderId,
+          metrics: message.metrics,
+          finishedAt: message.finishedAt,
+        };
+        setFinishes((current) => ({ ...current, [message.senderId]: result }));
+        setProgress((current) => ({
+          ...current,
+          [message.senderId]: { ...message.metrics, updatedAt: Date.now() },
+        }));
+      } else if (message.type === "replay") {
+        roundIdRef.current = message.roundId;
+        countdownScheduled.current = false;
+        setPhase("lobby");
+        setPassage("");
+        setTypedText("");
+        typedRef.current = "";
+        setCountdownAt(0);
+        setGoVisible(false);
+        setProgress({});
+        setFinishes({});
+        finishedRef.current = false;
+        setRoundId(message.roundId);
+        setNotice("New round! Both players can ready up when they are set.");
+        void trackPresence(false);
+      }
+    });
+
+    channel.subscribe(async (status) => {
+      if (!active) return;
+      if (status === "SUBSCRIBED") {
+        const existing = Object.values(channel.presenceState<PlayerPresence>()).flat();
+        const someoneAlreadyHere = existing.some((player) => player.participantId !== participantId);
+
+        if (isHost && someoneAlreadyHere) {
+          setPhase("error");
+          setNotice("That room code is already in use. Go back and create a fresh race.");
+          await channel.unsubscribe();
+          return;
+        }
+        if (!isHost && existing.length >= 2) {
+          setPhase("error");
+          setNotice("This race already has two players. Ask your pal for another room.");
+          await channel.unsubscribe();
+          return;
+        }
+
+        const trackStatus = await channel.track({ participantId, nickname, ready: false, host: isHost });
+        if (trackStatus !== "ok") {
+          setPhase("error");
+          setNotice("Could not join this room. Check your connection and try again.");
+          return;
+        }
+        setPhase("lobby");
+        syncPlayers();
+
+        if (!isHost && !existing.some((player) => player.host)) {
+          missingRoomTimer = setTimeout(() => {
+            const nowPresent = Object.values(channel.presenceState<PlayerPresence>()).flat();
+            if (active && !nowPresent.some((player) => player.host)) {
+              setPhase("error");
+              setNotice("We could not find a host in this room. Check the code or ask for a new invite.");
+              void channel.untrack();
+            }
+          }, 2500);
+        }
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        setPhase("error");
+        setNotice("The live room connection failed. Check your Supabase settings and internet connection.");
+      } else if (status === "CLOSED" && active) {
+        setNotice("The room connection closed. Please rejoin the room.");
+      }
+    });
+
+    return () => {
+      active = false;
+      if (missingRoomTimer) clearTimeout(missingRoomTimer);
+      channelRef.current = null;
+      void channel.unsubscribe();
+    };
+  }, [code, isHost, nickname, participantId, supabase, trackPresence]);
+
+  useEffect(() => {
+    if (phase !== "countdown" || !countdownAt) return;
+    const update = () => {
+      setClockNow(Date.now());
+      const remaining = countdownAt - Date.now();
+      if (remaining <= 0) {
+        setPhase("racing");
+        setGoVisible(true);
+        window.setTimeout(() => setGoVisible(false), 700);
+      }
+    };
+    const timer = window.setInterval(update, 50);
+    update();
+    return () => window.clearInterval(timer);
+  }, [countdownAt, phase]);
+
+  useEffect(() => {
+    if (phase !== "racing") return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 100);
+    setClockNow(Date.now());
+    return () => window.clearInterval(timer);
+  }, [phase]);
+
+  useEffect(() => {
+    const readyPlayers = players.filter((player) => player.ready);
+    if (!isHost || phase !== "lobby") {
+      return;
+    }
+    if (players.length !== 2 || readyPlayers.length !== 2) {
+      countdownScheduled.current = false;
+      return;
+    }
+    if (countdownScheduled.current) return;
+
+    countdownScheduled.current = true;
+    const timer = window.setTimeout(() => {
+      const latest = playersRef.current;
+      if (latest.length !== 2 || latest.some((player) => !player.ready)) {
+        countdownScheduled.current = false;
+        return;
+      }
+
+      const nextRoundId = crypto.randomUUID();
+      const nextPassage = PASSAGES[Math.floor(Math.random() * PASSAGES.length)];
+      const startAt = Date.now() + 3000;
+      roundIdRef.current = nextRoundId;
+      setRoundId(nextRoundId);
+      setPassage(nextPassage);
+      setCountdownAt(startAt);
+      setTypedText("");
+      typedRef.current = "";
+      setProgress({});
+      setFinishes({});
+      finishedRef.current = false;
+      setPhase("countdown");
+      setNotice("");
+      send({
+        version: 1,
+        roomCode: code,
+        roundId: nextRoundId,
+        senderId: participantId,
+        type: "countdown",
+        passage: nextPassage,
+        startAt,
+      });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      if (phase !== "lobby") countdownScheduled.current = false;
+    };
+  }, [code, isHost, participantId, phase, players, send]);
+
+  const elapsedMs = phase === "racing" || phase === "results"
+    ? Math.max(0, (phase === "racing" ? clockNow : Date.now()) - countdownAt)
+    : 0;
+  const myMetrics = useMemo(
+    () => calculateMetrics(typedText, passage, elapsedMs),
+    [elapsedMs, passage, typedText],
+  );
+
+  useEffect(() => {
+    if (phase !== "racing" || !passage || !participantId) return;
+    const now = Date.now();
+    const metrics = calculateMetrics(typedRef.current, passage, Math.max(0, now - countdownAt));
+    const completed = typedRef.current.length >= passage.length &&
+      passage.split("").every((character, index) => typedRef.current[index] === character);
+
+    if (completed && !finishedRef.current) {
+      finishedRef.current = true;
+      const finalMetrics = { ...metrics, progress: 1 };
+      setProgress((current) => ({
+        ...current,
+        [participantId]: { ...finalMetrics, updatedAt: now },
+      }));
+      const finishMessage: RaceMessage = {
+        version: 1,
+        roomCode: code,
+        roundId,
+        senderId: participantId,
+        type: "finish",
+        metrics: finalMetrics,
+        finishedAt: now,
+      };
+      send(finishMessage);
+      setFinishes((current) => ({
+        ...current,
+        [participantId]: { participantId, metrics: finalMetrics, finishedAt: now },
+      }));
+      return;
+    }
+
+    const wait = Math.max(0, 200 - (now - lastBroadcastAt.current));
+    const timer = window.setTimeout(() => {
+      lastBroadcastAt.current = Date.now();
+      send({
+        version: 1,
+        roomCode: code,
+        roundId,
+        senderId: participantId,
+        type: "progress",
+        metrics,
+      });
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [code, countdownAt, participantId, passage, phase, roundId, send, typedText]);
+
+  useEffect(() => {
+    if (phase !== "racing" || Object.keys(finishes).length < 2) return;
+    setPhase("results");
+  }, [finishes, phase]);
+
+  const ownPlayer = players.find((player) => player.participantId === participantId);
+  const opponent = players.find((player) => player.participantId !== participantId);
+  const remainingSeconds = countdownAt > 0
+    ? Math.max(1, Math.ceil((countdownAt - Date.now()) / 1000))
+    : 3;
+  const opponentProgress = opponent ? progress[opponent.participantId] : undefined;
+  const localProgress: PlayerProgress = { ...myMetrics, updatedAt: Date.now() };
+  const winner = Object.values(finishes).sort((a, b) => a.finishedAt - b.finishedAt)[0];
+  const tied = Object.values(finishes).length === 2 &&
+    Math.abs(finishes[Object.keys(finishes)[0]].finishedAt - finishes[Object.keys(finishes)[1]].finishedAt) < 100;
+
+  async function copyRoomLink() {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/room/${code}`);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setNotice("Could not copy the invite link. You can still share the room code.");
+    }
+  }
+
+  function handleTyping(event: FormEvent<HTMLTextAreaElement>) {
+    if (phase !== "racing" || finishedRef.current) return;
+    const candidate = event.currentTarget.value.slice(0, passage.length);
+    typedRef.current = candidate;
+    setTypedText(candidate);
+  }
+
+  function blockClipboard(event: ClipboardEvent<HTMLTextAreaElement>) {
+    event.preventDefault();
+  }
+
+  function blockDrop(event: DragEvent<HTMLTextAreaElement>) {
+    event.preventDefault();
+  }
+
+  function blockClipboardKeys(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.ctrlKey || event.metaKey) && ["v", "x"].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+    }
+  }
+
+  function requestReplay() {
+    const nextRound = crypto.randomUUID();
+    roundIdRef.current = nextRound;
+    setRoundId(nextRound);
+    const replayMessage: RaceMessage = {
+      version: 1,
+      roomCode: code,
+      roundId: nextRound,
+      senderId: participantId,
+      type: "replay",
+    };
+    setPhase("lobby");
+    setPassage("");
+    setTypedText("");
+    typedRef.current = "";
+    setProgress({});
+    setFinishes({});
+    finishedRef.current = false;
+    countdownScheduled.current = false;
+    setNotice("New round! Both players can ready up when they are set.");
+    send(replayMessage);
+    void trackPresence(false);
+  }
+
+  async function leaveRoom() {
+    if (channelRef.current) await channelRef.current.untrack();
+    router.push("/");
+  }
+
+  function retryCreate() {
+    if (!isHost) {
+      router.push("/");
+      return;
+    }
+    const nextCode = makeRoomCode();
+    router.replace(`/room/${nextCode}?create=1`);
+  }
+
+  if (phase === "error") {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center px-5 text-center">
+        <PupMark />
+        <h1 className="mt-5 text-3xl font-black">Oh crumbs!</h1>
+        <p className="mt-3 font-bold text-caramel/70" role="alert">{notice}</p>
+        <div className="mt-6 flex gap-3">
+          <button className="rounded-xl border-2 border-caramel bg-white px-5 py-3 font-black" onClick={() => router.push("/")}>
+            Back home
+          </button>
+          {isHost && (
+            <button className="rounded-xl border-2 border-caramel bg-pudding px-5 py-3 font-black" onClick={retryCreate}>
+              Try a new code
+            </button>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  const isReady = Boolean(ownPlayer?.ready);
+  const canType = phase === "racing" && !finishes[participantId];
+
+  return (
+    <main className="min-h-screen px-4 pb-8 pt-4 sm:px-8 sm:pt-7">
+      <div className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-5xl flex-col">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <Link className="flex items-center gap-3" href="/" aria-label="Pudding Pup home">
+            <PupMark small />
+            <span className="font-rounded text-base font-black leading-tight sm:text-lg">
+              Pudding Pup
+              <span className="block text-[10px] font-extrabold uppercase tracking-[0.18em] text-caramel/55">
+                Typing Racer
+              </span>
+            </span>
+          </Link>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full border-2 border-caramel/20 bg-white/80 px-3 py-2 text-xs font-black text-caramel/60">
+              ROOM
+            </span>
+            <span className="rounded-full border-2 border-caramel bg-pudding px-4 py-2 font-mono text-sm font-black tracking-[0.22em]">
+              {code}
+            </span>
+            <button
+              aria-label="Copy room invitation link"
+              className="rounded-full border-2 border-caramel bg-white px-3 py-2 text-sm font-black hover:bg-blush/30"
+              onClick={copyRoomLink}
+              type="button"
+            >
+              {copied ? "Copied!" : "Copy link"}
+            </button>
+          </div>
+        </header>
+
+        <section className="mx-auto mt-7 w-full max-w-4xl flex-1">
+          {notice && (
+            <p className="mb-4 rounded-xl border-2 border-caramel/15 bg-white/80 px-4 py-3 text-center text-sm font-bold text-caramel/75" role="status">
+              {notice}
+            </p>
+          )}
+
+          {phase === "connecting" && (
+            <div className="rounded-3xl border-[3px] border-caramel bg-butter p-8 text-center font-black">
+              <span className="text-4xl" aria-hidden="true">🐾</span>
+              <p className="mt-3">Finding your race room…</p>
+            </div>
+          )}
+
+          {phase === "lobby" && (
+            <div className="rounded-[2rem] border-[3px] border-caramel bg-butter p-5 shadow-[0_7px_0_#5C3A21] sm:p-8">
+              <div className="text-center">
+                <p className="text-xs font-black uppercase tracking-[0.2em] text-caramel/55">The starting line</p>
+                <h1 className="mt-2 text-3xl font-black sm:text-4xl">Ready, set, cozy!</h1>
+                <p className="mt-2 text-sm font-bold text-caramel/65">Share the code, then both pals tap ready.</p>
+              </div>
+              <div className="mt-7 grid gap-3 sm:grid-cols-2">
+                <PlayerCard player={ownPlayer} isSelf />
+                <PlayerCard player={opponent} />
+              </div>
+              <div className="mt-6 flex flex-col items-center gap-3">
+                <button
+                  className={`rounded-2xl border-[3px] border-caramel px-8 py-3 text-lg font-black shadow-[0_4px_0_#5C3A21] transition active:translate-y-1 active:shadow-none ${isReady ? "bg-blush/70" : "bg-pudding hover:-translate-y-0.5"}`}
+                  disabled={!ownPlayer}
+                  onClick={() => void trackPresence(!isReady)}
+                  type="button"
+                >
+                  {isReady ? "I’m ready! ✓" : "I’m ready!"}
+                </button>
+                <p className="text-xs font-bold text-caramel/55">
+                  {players.length < 2
+                    ? "Waiting for your pal to join…"
+                    : players.every((player) => player.ready)
+                      ? "Both pals are ready! Get those paws poised…"
+                      : "Race begins when both players are ready."}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {(phase === "countdown" || phase === "racing" || phase === "results") && (
+            <div className="space-y-4">
+              <section aria-label="Race progress" className="rounded-[2rem] border-[3px] border-caramel bg-butter p-4 shadow-[0_6px_0_#5C3A21] sm:p-6">
+                <div className="mb-4 flex items-center justify-between">
+                  <h1 className="text-lg font-black sm:text-xl">Pudding Pup Speedway</h1>
+                  <span className="rounded-full bg-white px-3 py-1 text-xs font-black text-caramel/60">
+                    {phase === "countdown" ? "Get set!" : phase === "results" ? "Race complete" : "Live race"}
+                  </span>
+                </div>
+                <TrackLane
+                  label={`${nickname} (you)`}
+                  emoji="🐶"
+                  progress={localProgress.progress}
+                  color="bg-pudding"
+                  wpm={myMetrics.wpm}
+                />
+                <TrackLane
+                  label={opponent?.nickname || "Your pal"}
+                  emoji="🐕"
+                  progress={opponentProgress?.progress || 0}
+                  color="bg-blush"
+                  wpm={opponentProgress?.wpm || 0}
+                />
+              </section>
+
+              <section
+                aria-label="Typing passage"
+                className="relative min-h-40 cursor-text rounded-[1.8rem] border-[3px] border-caramel bg-white p-5 shadow-[0_5px_0_#5C3A21] sm:p-7"
+                onClick={() => canType && textareaRef.current?.focus()}
+              >
+                <p className="mb-3 text-xs font-black uppercase tracking-[0.18em] text-caramel/50">Type the cozy passage</p>
+                <div aria-hidden="true" className="pointer-events-none relative z-[1] whitespace-pre-wrap break-words font-mono text-base font-medium leading-[2] sm:text-lg">
+                  {passage.split("").map((character, index) => {
+                    const hasTyped = index < typedText.length;
+                    const correct = hasTyped && typedText[index] === character;
+                    const active = index === typedText.length && canType;
+                    return (
+                      <span
+                        className={`${correct ? "rounded bg-emerald-100 text-emerald-800" : hasTyped ? "rounded bg-rose-100 text-rose-800 underline decoration-2" : "text-caramel/70"} ${active ? "rounded bg-pudding/60 text-caramel ring-2 ring-pudding" : ""}`}
+                        key={`${index}-${character}`}
+                      >
+                        {character === " " ? "\u00a0" : character}
+                      </span>
+                    );
+                  })}
+                </div>
+                {phase === "countdown" && (
+                  <div className="absolute inset-0 z-[3] grid place-items-center rounded-[1.65rem] bg-custard/80 text-center" aria-live="assertive">
+                    <span className="rounded-2xl border-[3px] border-caramel bg-pudding px-6 py-3 text-3xl font-black shadow-[0_4px_0_#5C3A21]">
+                      {remainingSeconds}
+                    </span>
+                  </div>
+                )}
+                {goVisible && (
+                  <div className="pointer-events-none absolute inset-0 z-[3] grid place-items-center">
+                    <span className="rotate-[-4deg] rounded-2xl border-[3px] border-caramel bg-pudding px-7 py-3 text-4xl font-black shadow-[0_5px_0_#5C3A21]">
+                      Go!
+                    </span>
+                  </div>
+                )}
+                <textarea
+                  aria-label="Type the displayed passage"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  className="typing-capture rounded-[1.5rem]"
+                  disabled={!canType}
+                  onChange={handleTyping}
+                  onContextMenu={(event) => event.preventDefault()}
+                  onCopy={blockClipboard}
+                  onCut={blockClipboard}
+                  onDrop={blockDrop}
+                  onKeyDown={blockClipboardKeys}
+                  onPaste={blockClipboard}
+                  ref={textareaRef}
+                  spellCheck={false}
+                  tabIndex={canType ? 0 : -1}
+                  value={typedText}
+                />
+                {!canType && phase === "racing" && (
+                  <p className="relative z-[1] mt-4 text-center text-sm font-black text-emerald-800" role="status">
+                    You finished! {finishes[opponent?.participantId || ""] ? "Both pups made it!" : "Waiting for your pal…"}
+                  </p>
+                )}
+              </section>
+
+              <div className="grid grid-cols-3 gap-2 sm:gap-4">
+                <StatPill label="WPM" value={String(myMetrics.wpm)} icon="⚡" />
+                <StatPill label="Accuracy" value={`${myMetrics.accuracy}%`} icon="🎯" />
+                <StatPill label="Time" value={formatTime(elapsedMs)} icon="⏱️" />
+              </div>
+
+              {phase === "results" && (
+                <ResultsModal
+                  finishes={finishes}
+                  players={players}
+                  winner={tied ? undefined : winner}
+                  tied={tied}
+                  disconnected={players.length < 2}
+                  onPlayAgain={requestReplay}
+                />
+              )}
+            </div>
+          )}
+        </section>
+
+        <footer className="mt-8 flex items-center justify-between border-t border-caramel/10 pt-4 text-xs font-bold text-caramel/50">
+          <span>{phase === "connecting" ? "Connecting to the pudding patch…" : "Have fun and type kindly ♡"}</span>
+          <button className="rounded-lg px-3 py-2 font-black text-caramel/70 hover:bg-blush/30 hover:text-caramel" onClick={() => void leaveRoom()} type="button">
+            Leave room
+          </button>
+        </footer>
+      </div>
+    </main>
+  );
+}
+
+function PlayerCard({ player, isSelf = false }: { player?: PlayerPresence; isSelf?: boolean }) {
+  return (
+    <div className="flex items-center gap-3 rounded-2xl border-2 border-caramel/20 bg-white/80 p-4">
+      <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-pudding/60 text-2xl" aria-hidden="true">
+        {isSelf ? "🐶" : player ? "🐕" : "🐾"}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-black">{player?.nickname || (isSelf ? "Joining…" : "Waiting for a pal")}</p>
+        <p className="mt-0.5 text-xs font-bold text-caramel/55">
+          {isSelf ? "You" : player ? "Your opponent" : "Share the code above"}
+        </p>
+      </div>
+      <span className={`rounded-full px-3 py-1 text-xs font-black ${player?.ready ? "bg-emerald-100 text-emerald-800" : "bg-caramel/5 text-caramel/50"}`}>
+        {player?.ready ? "READY" : player ? "NOT READY" : "OPEN"}
+      </span>
+    </div>
+  );
+}
+
+function TrackLane({
+  label,
+  emoji,
+  progress,
+  color,
+  wpm,
+}: {
+  label: string;
+  emoji: string;
+  progress: number;
+  color: string;
+  wpm: number;
+}) {
+  const clamped = Math.max(0, Math.min(1, progress));
+  return (
+    <div className="mb-4 last:mb-0">
+      <div className="mb-2 flex items-center justify-between gap-2 text-xs font-black sm:text-sm">
+        <span className="truncate">{label}</span>
+        <span className="shrink-0 text-caramel/60">{wpm} WPM</span>
+      </div>
+      <div className="relative h-12 overflow-hidden rounded-full border-2 border-caramel bg-white">
+        <div className={`absolute inset-y-0 left-0 rounded-full ${color} opacity-50 transition-[width] duration-300 ease-out`} style={{ width: `${clamped * 100}%` }} />
+        <div className="absolute inset-y-0 left-2 right-2 flex items-center">
+          <span className="absolute -translate-x-1/2 text-2xl transition-[left] duration-300 ease-out motion-reduce:transition-none" style={{ left: `calc(${clamped * 100}% - ${clamped * 16}px)` }}>
+            {emoji}
+          </span>
+          <span className="absolute right-0 text-xs" aria-hidden="true">🏁</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatPill({ label, value, icon }: { label: string; value: string; icon: string }) {
+  return (
+    <div className="rounded-2xl border-2 border-caramel/20 bg-white/90 px-2 py-3 text-center shadow-[0_2px_0_rgb(92_58_33/0.1)] sm:px-4">
+      <p className="text-[10px] font-black uppercase tracking-[0.14em] text-caramel/55 sm:text-xs">
+        <span aria-hidden="true">{icon} </span>{label}
+      </p>
+      <p className="mt-1 text-lg font-black sm:text-2xl">{value}</p>
+    </div>
+  );
+}
+
+function ResultsModal({
+  finishes,
+  players,
+  winner,
+  tied,
+  disconnected,
+  onPlayAgain,
+}: {
+  finishes: Record<string, RaceFinish>;
+  players: PlayerPresence[];
+  winner?: RaceFinish;
+  tied: boolean;
+  disconnected: boolean;
+  onPlayAgain: () => void;
+}) {
+  const results = Object.values(finishes).sort((a, b) => a.finishedAt - b.finishedAt);
+  return (
+    <div className="fixed inset-0 z-10 grid place-items-center bg-caramel/45 p-4" role="presentation">
+      <section
+        aria-labelledby="results-title"
+        aria-modal="true"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[2rem] border-[3px] border-caramel bg-custard p-6 text-center shadow-[0_9px_0_#5C3A21] sm:p-8"
+        role="dialog"
+      >
+        <div className="text-5xl" aria-hidden="true">{disconnected ? "🐾" : tied ? "🤝" : "👑"}</div>
+        <h2 className="mt-3 text-3xl font-black" id="results-title">
+          {disconnected
+            ? "Your pal disconnected"
+            : tied
+              ? "A perfect tie!"
+              : `${players.find((player) => player.participantId === winner?.participantId)?.nickname || "A pup"} wins!`}
+        </h2>
+        {disconnected ? (
+          <p className="mt-1 font-bold text-caramel/65">This round ended early. You can try another or head home.</p>
+        ) : !tied ? (
+          <p className="mt-1 font-bold text-caramel/65">Beret crown secured. What a speedy pup!</p>
+        ) : null}
+        <div className="mt-6 space-y-3">
+          {results.map((result) => {
+            const player = players.find((entry) => entry.participantId === result.participantId);
+            return (
+              <div className="flex items-center gap-3 rounded-2xl border-2 border-caramel/15 bg-butter p-4 text-left" key={result.participantId}>
+                <span className="text-2xl" aria-hidden="true">{result.participantId === winner?.participantId && !tied ? "🎩" : "🐶"}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-black">{player?.nickname || "Pudding pal"}</p>
+                  <p className="text-xs font-bold text-caramel/60">
+                    {result.metrics.wpm} WPM · {result.metrics.accuracy}% accuracy · {formatTime(result.metrics.elapsedMs)}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <button
+          className="mt-6 w-full rounded-2xl border-[3px] border-caramel bg-pudding px-5 py-3 text-lg font-black shadow-[0_4px_0_#5C3A21] active:translate-y-1 active:shadow-none"
+          onClick={onPlayAgain}
+          type="button"
+        >
+          Play Again
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function formatTime(milliseconds: number): string {
+  const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
+  return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`;
+}

@@ -1,0 +1,61 @@
+# Typing Speed Racer — Requirements
+
+## Goal
+
+Build a polished, responsive 1v1 typing-race web game with Next.js App Router and TypeScript. Players create or join short-code rooms, ready up, type the same passage in real time, and see race results. The application should be deployable to Vercel.
+
+## User experience
+
+### Home
+- Show the pudding-pup mascot and game title.
+- Provide a nickname field prefilled with a cute guest name (for example, `PuddingPal` or `CaramelPup`); allow editing and validate a reasonable length.
+- Provide **Create Race** and a room-code field with a **Join Room** action.
+- Normalize room codes and give clear feedback for invalid, unavailable, or full rooms.
+
+### Lobby
+- Show the four-character room code and a copy-link action that copies a direct invitation URL.
+- Show both player nicknames and their ready states; allow each player to ready/unready.
+- Start only when both player slots are occupied and ready.
+- Synchronize a 3–2–1–Go! countdown so both players begin together.
+- Handle a player leaving or disconnecting before the race with a clear status and recoverable lobby state.
+
+### Race
+- Render one shared cozy quote or short code snippet for both players.
+- Highlight each character as correct, incorrect, or the active cursor position.
+- Accept typing locally without waiting for the network. Prevent paste, cut, drag/drop, and other insertion shortcuts into the race input.
+- Display live WPM, accuracy, elapsed time, and opponent progress.
+- Show two animated progress tracks with pudding-pup avatars that move according to each player's typing progress.
+- Throttle progress broadcasts to approximately one update every 200 ms; do not throttle local input or visible local stats.
+- End the race when a player completes the passage, with a defined outcome if both finish nearly simultaneously or a player disconnects.
+
+### Results and replay
+- Show a results modal with the winner indicated by a beret crown, both players' final WPM and accuracy, and completion time.
+- Provide **Play Again** to start a new round in the same room with a fresh shared passage and reset race state.
+- Make ties and abandoned/disconnected races understandable rather than presenting a misleading winner.
+
+### Shared layout and responsive behavior
+- Use a cute header with mascot, game title, and room-code pill/copy-link control when in a room.
+- In the race view, stack the track card, rounded passage box, and bubbly WPM/accuracy/time stats.
+- Provide a minimal footer with a leave-room action.
+- Support narrow mobile screens and desktop layouts, touch-friendly controls, readable text, and reduced-motion preferences.
+- Apply the requested warm custard, butter-yellow, golden-yellow, caramel-brown, and strawberry-pink visual palette with bubbly corners, chunky outlines, and a monospace passage.
+
+## Technical requirements
+- Use Next.js App Router, TypeScript, and Tailwind CSS.
+- Keep dependencies minimal and use a hosted real-time sync service rather than building a custom server. Proposed choice: Supabase Realtime Broadcast and Presence.
+- Keep room membership, readiness, countdown, and race lifecycle synchronized; send compact progress updates rather than keystrokes or full room snapshots.
+- Treat client-broadcast race state as casual-play synchronization, not cheat-proof or server-authoritative validation.
+- Never put a Supabase service-role key in browser code. Use only public client configuration in the browser, with server-side credentials only if a server feature is actually needed.
+- Include environment-variable setup instructions and a Vercel deployment path.
+- Handle channel errors, duplicate joins, room capacity, reconnects, and stale room state with explicit user feedback.
+- Do not persist unnecessary personal data; nicknames and race state are ephemeral.
+
+## Acceptance criteria
+- A player can create a room and another player can join it by code or copied URL in separate browser sessions.
+- Both players see readiness changes and the synchronized countdown.
+- Both players type the identical passage and see their own input immediately alongside live opponent progress.
+- Progress updates are rate-limited to about 200 ms, while local typing remains responsive.
+- Paste-like insertion is blocked in the race input.
+- Results show consistent outcome and metrics, and **Play Again** resets the room for another round.
+- Core flows are usable at mobile and desktop viewport sizes.
+- The production build passes and the app can be configured for Vercel using documented environment variables.

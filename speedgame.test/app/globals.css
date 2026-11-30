@@ -1,0 +1,70 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  background: #fffdf5;
+  --font-rounded: "Trebuchet MS", "Arial Rounded MT Bold", ui-rounded, sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: #5c3a21;
+  font-family: var(--font-rounded), ui-rounded, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(circle at 8% 15%, rgb(247 182 194 / 20%) 0 7rem, transparent 7.1rem),
+    radial-gradient(circle at 92% 20%, rgb(250 204 21 / 15%) 0 8rem, transparent 8.1rem),
+    #fffdf5;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 3px solid #d990a0;
+  outline-offset: 3px;
+}
+
+.typing-capture {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  padding: 1.25rem;
+  opacity: 0;
+  color: transparent;
+  caret-color: transparent;
+  overflow: hidden;
+  cursor: text;
+}
+
+.typing-capture::selection {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

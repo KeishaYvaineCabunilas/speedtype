@@ -1,0 +1,31 @@
+# Typing Speed Racer — Tasks
+
+## Phase 1: Foundation
+- [x] Inspect the starter workspace and identify existing Next.js, TypeScript, and Tailwind setup.
+- [x] Scaffold or adapt the App Router project and install only required dependencies.
+- [x] Establish global theme tokens, responsive shell, typography, and shared layout components.
+- [x] Add environment-variable validation and setup/deployment documentation for Supabase and Vercel.
+
+## Phase 2: Room and realtime foundation
+- [x] Implement nickname handling, room-code generation/validation, create/join flows, and invitation links.
+- [x] Implement typed room protocol, Supabase Realtime client, Presence membership, and connection/error states.
+- [x] Implement lobby slots, ready/unready behavior, room capacity, and disconnect handling.
+- [x] Implement synchronized countdown and round lifecycle with shared passage selection.
+
+## Phase 3: Race experience
+- [x] Implement typing input and per-character correct/incorrect/cursor rendering; prevent paste-like insertion.
+- [x] Implement local WPM, accuracy, and elapsed-time calculations with focused unit tests.
+- [x] Implement 200 ms-throttled progress broadcasts and immediate final progress updates.
+- [x] Implement responsive dual progress tracks and animated pudding-pup avatars.
+
+## Phase 4: Results and polish
+- [x] Implement results modal, winner/tie/disconnect outcomes, final metrics, and Play Again reset.
+- [x] Complete mobile behavior, keyboard focus/accessibility, reduced-motion handling, and error feedback.
+- [ ] Add or complete automated tests for state transitions and essential room interactions.
+
+## Phase 5: Verification
+- [ ] Run linting, type checking, relevant tests, and a production build.
+- [ ] Verify desktop/mobile layouts and two-client realtime behavior when Supabase credentials are available.
+- [x] Review Vercel deployment configuration and confirm all required setup steps are documented.
+
+The current package versions were upgraded after the initial checks. Rerun the verification tasks with Node.js 20.9 or newer; hosted realtime testing also requires Supabase credentials.
