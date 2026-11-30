@@ -325,7 +325,7 @@ export function parseRaceMessage(value: unknown, roomCode: string): RaceMessage 
       return null;
     }
     if (
-      message.type !== "progress" &&
+      (message.type === "finish" || message.type === "sprint-end") &&
       (typeof message.finishedAt !== "number" || !Number.isFinite(message.finishedAt))
     ) {
       return null;

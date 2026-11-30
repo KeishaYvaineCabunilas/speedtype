@@ -93,7 +93,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const lastGraphSampleAtRef = useRef<Record<string, number>>({});
   const audioContextRef = useRef<AudioContext | null>(null);
   const ambientNodesRef = useRef<OscillatorNode[]>([]);
-  const ambientTimerRef = useRef<ReturnType<typeof window.setInterval> | null>(null);
+  const ambientTimerRef = useRef<number | null>(null);
   const playerSettingsRef = useRef({ avatar, category, raceMode });
   const soundEffectsRef = useRef(soundEffects);
   const lastBroadcastAt = useRef(0);
