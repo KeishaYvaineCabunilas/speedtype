@@ -109,6 +109,7 @@ describe("fairy-tale passages", () => {
       "Keroppi",
       "Badtz-Maru",
     ]);
+    expect(PLAYER_AVATARS.every((avatar) => avatar.image.startsWith("/avatars/"))).toBe(true);
     expect(SUDDEN_DEATH_MISTAKE_LIMIT).toBe(3);
     expect(isSuddenDeathEliminated(2)).toBe(false);
     expect(isSuddenDeathEliminated(3)).toBe(true);

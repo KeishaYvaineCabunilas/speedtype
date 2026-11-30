@@ -24,7 +24,7 @@ Build a polished, responsive 1v1 typing-race web game with Next.js App Router an
 - Highlight each character as correct, incorrect, or the active cursor position.
 - Accept typing locally without waiting for the network. Prevent paste, cut, drag/drop, and other insertion shortcuts into the race input.
 - Display live WPM, accuracy, elapsed time, and opponent progress.
-- Show two animated progress tracks with pudding-pup avatars that move according to each player's typing progress.
+- Show two animated progress tracks with each player's selected Sanrio character image moving according to typing progress.
 - Throttle progress broadcasts to approximately one update every 200 ms; do not throttle local input or visible local stats.
 - Support Classic Sprint, 30/60-second Time Attack, three-mistake Sudden Death, Accuracy Duel, and Word Tug-of-War modes.
 - End each mode with a defined outcome if players tie or a player disconnects.

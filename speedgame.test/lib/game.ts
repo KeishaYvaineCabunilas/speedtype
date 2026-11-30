@@ -112,14 +112,14 @@ function replacePassageWords(
 }
 
 export const PLAYER_AVATARS = [
-  { id: "hello-kitty", name: "Hello Kitty", emoji: "🎀" },
-  { id: "my-melody", name: "My Melody", emoji: "🐰" },
-  { id: "kuromi", name: "Kuromi", emoji: "😈" },
-  { id: "cinnamoroll", name: "Cinnamoroll", emoji: "☁️" },
-  { id: "pompompurin", name: "Pompompurin", emoji: "🐶" },
-  { id: "pochacco", name: "Pochacco", emoji: "🐾" },
-  { id: "keroppi", name: "Keroppi", emoji: "🐸" },
-  { id: "badtz-maru", name: "Badtz-Maru", emoji: "🐧" },
+  { id: "hello-kitty", name: "Hello Kitty", image: "/avatars/hello-kitty.png" },
+  { id: "my-melody", name: "My Melody", image: "/avatars/my-melody.png" },
+  { id: "kuromi", name: "Kuromi", image: "/avatars/kuromi.png" },
+  { id: "cinnamoroll", name: "Cinnamoroll", image: "/avatars/cinnamoroll.png" },
+  { id: "pompompurin", name: "Pompompurin", image: "/avatars/pompompurin.png" },
+  { id: "pochacco", name: "Pochacco", image: "/avatars/pochacco.png" },
+  { id: "keroppi", name: "Keroppi", image: "/avatars/keroppi.png" },
+  { id: "badtz-maru", name: "Badtz-Maru", image: "/avatars/badtz-maru.png" },
 ] as const;
 
 export type PlayerAvatarId = (typeof PLAYER_AVATARS)[number]["id"];

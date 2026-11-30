@@ -13,6 +13,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { PupMark } from "@/components/home-screen";
 import {
@@ -1181,7 +1182,13 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                       }}
                       type="button"
                     >
-                      <span className="block text-2xl" aria-hidden="true">{option.emoji}</span>
+                      <Image
+                        alt={option.name}
+                        className="mx-auto block h-14 w-14 object-contain"
+                        height={64}
+                        src={option.image}
+                        width={64}
+                      />
                       <span className="mt-1 block text-xs font-black">{option.name}</span>
                     </button>
                   ))}
@@ -1265,12 +1272,14 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                     difference={tugDifference}
                     playerName={nickname}
                     opponentName={opponent?.nickname || "Your pal"}
+                    playerAvatarId={avatar}
+                    opponentAvatarId={opponent?.avatar}
                   />
                 ) : (
                   <>
                     <TrackLane
                       label={`${nickname} (you)`}
-                      emoji={getAvatar(avatar).emoji}
+                      avatarId={avatar}
                       progress={raceDuration !== null ? localWordProgress : localProgress.progress}
                       color="bg-pudding"
                       wpm={myMetrics.wpm}
@@ -1278,7 +1287,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                     />
                     <TrackLane
                       label={opponent?.nickname || "Your pal"}
-                      emoji={getAvatar(opponent?.avatar).emoji}
+                      avatarId={opponent?.avatar}
                       progress={raceDuration !== null ? opponentWordProgress : opponentProgress?.progress || 0}
                       color="bg-blush"
                       wpm={opponentProgress?.wpm || 0}
@@ -1420,8 +1429,12 @@ export function RoomGame({ code: rawCode }: { code: string }) {
 function PlayerCard({ player, isSelf = false }: { player?: PlayerPresence; isSelf?: boolean }) {
   return (
     <div className="flex items-center gap-3 rounded-2xl border-2 border-caramel/20 bg-white/80 p-4">
-      <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-pudding/60 text-2xl" aria-hidden="true">
-        {isSelf ? "🐶" : player ? "🐕" : "🐾"}
+      <span className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-pudding/30" aria-hidden="true">
+        {player || isSelf ? (
+          <AvatarImage avatarId={player?.avatar} className="h-12 w-12" />
+        ) : (
+          <span className="text-2xl">🐾</span>
+        )}
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate font-black">{player?.nickname || (isSelf ? "Joining…" : "Waiting for a pal")}</p>
@@ -1438,14 +1451,14 @@ function PlayerCard({ player, isSelf = false }: { player?: PlayerPresence; isSel
 
 function TrackLane({
   label,
-  emoji,
+  avatarId,
   progress,
   color,
   wpm,
   streak,
 }: {
   label: string;
-  emoji: string;
+  avatarId?: string;
   progress: number;
   color: string;
   wpm: number;
@@ -1468,7 +1481,11 @@ function TrackLane({
                 ✨⭐✨
               </span>
             )}
-            <span className="relative z-10">{emoji}</span>
+            <AvatarImage
+              alt=""
+              avatarId={avatarId}
+              className="relative z-10 h-10 w-10 object-contain"
+            />
           </span>
           <span className="absolute right-0 text-xs" aria-hidden="true">🏁</span>
         </div>
@@ -1477,22 +1494,53 @@ function TrackLane({
   );
 }
 
+function AvatarImage({
+  avatarId,
+  alt,
+  className,
+}: {
+  avatarId?: string;
+  alt?: string;
+  className: string;
+}) {
+  const avatar = getAvatar(avatarId);
+  return (
+    <Image
+      alt={alt ?? avatar.name}
+      className={className}
+      height={64}
+      src={avatar.image}
+      width={64}
+    />
+  );
+}
+
 function TugOfWarTrack({
   difference,
   playerName,
   opponentName,
+  playerAvatarId,
+  opponentAvatarId,
 }: {
   difference: number;
   playerName: string;
   opponentName: string;
+  playerAvatarId: string;
+  opponentAvatarId?: string;
 }) {
   const clamped = Math.max(-5, Math.min(5, difference));
   const position = 50 + clamped * 10;
   return (
     <div className="py-2">
       <div className="mb-2 flex justify-between gap-2 text-xs font-black">
-        <span className="truncate">{playerName} 🐾</span>
-        <span className="truncate text-right">{opponentName} 🐾</span>
+        <span className="flex min-w-0 items-center gap-1">
+          <AvatarImage alt="" avatarId={playerAvatarId} className="h-8 w-8 shrink-0 object-contain" />
+          <span className="truncate">{playerName}</span>
+        </span>
+        <span className="flex min-w-0 items-center justify-end gap-1 text-right">
+          <span className="truncate">{opponentName}</span>
+          <AvatarImage alt="" avatarId={opponentAvatarId} className="h-8 w-8 shrink-0 object-contain" />
+        </span>
       </div>
       <div
         aria-label={`Pudding tug-of-war. ${playerName} lead: ${Math.max(0, difference)} words. ${opponentName} lead: ${Math.max(0, -difference)} words.`}
@@ -1610,8 +1658,15 @@ function ResultsModal({
             const player = players.find((entry) => entry.participantId === result.participantId);
             return (
               <div className="flex items-center gap-3 rounded-2xl border-2 border-caramel/15 bg-butter p-4 text-left" key={result.participantId}>
-                <span className="text-2xl" aria-hidden="true">
-                  {result.participantId === winner?.participantId && !tied ? "🎩" : getAvatar(player?.avatar).emoji}
+                <span className="relative grid h-12 w-12 shrink-0 place-items-center">
+                  <AvatarImage
+                    alt={`${getAvatar(player?.avatar).name} racer`}
+                    avatarId={player?.avatar}
+                    className="h-12 w-12 object-contain"
+                  />
+                  {result.participantId === winner?.participantId && !tied && (
+                    <span className="absolute -right-1 -top-2 text-sm" aria-label="Winner">🎩</span>
+                  )}
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-black">{player?.nickname || "Pudding pal"}</p>

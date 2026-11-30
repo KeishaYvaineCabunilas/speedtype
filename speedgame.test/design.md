@@ -26,7 +26,7 @@ A cozy, playful head-to-head typing game themed around a pudding pup in a beret.
 - `GameHeader` — mascot, title, optional room-code pill and copy action.
 - `HomeScreen` — nickname, create action, and join-by-code form.
 - `LobbyPanel` — two player slots, readiness controls, waiting status, and countdown.
-- `RaceTrack` — paired progress lanes and animated pudding-pup markers.
+- `RaceTrack` — paired progress lanes and animated markers using each player's selected Sanrio character image.
 - `TypingPassage` — shared text with correct, incorrect, and cursor states; hidden/visually unobtrusive input target suitable for mobile keyboards.
 - `LiveStats` — WPM, accuracy, and elapsed time.
 - `RaceResults` — accessible modal with winner/tie state, final metrics, and replay action.
