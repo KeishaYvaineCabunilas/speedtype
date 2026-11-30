@@ -10,6 +10,7 @@ import {
   nextStreak,
   normalizeRoomCode,
   parseRaceMessage,
+  type PlayerPresence,
   ROOM_CODE_PATTERN,
   setTypedCharacterAt,
   toSparklinePoints,
@@ -85,8 +86,15 @@ describe("slot-based typing", () => {
     expect(normalizeNickname("PuddingPal").toLowerCase()).toBe(
       normalizeNickname("puddingpal").toLowerCase(),
     );
-    const players = [
-      { participantId: "player-1", nickname: "PuddingPal", ready: false, host: true },
+    const players: PlayerPresence[] = [
+      {
+        participantId: "player-1",
+        nickname: "PuddingPal",
+        ready: false,
+        host: true,
+        avatar: "pompompurin",
+        category: "quotes",
+      },
     ];
     expect(hasNicknameConflict(players, "player-2", "puddingpal")).toBe(true);
     expect(hasNicknameConflict(players, "player-2", "CaramelPup")).toBe(false);
