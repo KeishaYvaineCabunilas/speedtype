@@ -31,13 +31,15 @@ A cozy, playful head-to-head typing game themed around a pudding pup in a beret.
 - `LiveStats` — WPM, accuracy, and elapsed time.
 - `RaceResults` — accessible modal with winner/tie state, final metrics, and replay action.
 - `RoomFooter` — leave-room action and connection status.
+- `AvatarPicker` — each player selects a racer; the host selects the shared passage category.
+- `EmoteBar`, `WpmSparkline`, and `CelebrationConfetti` — bounded preset interactions and lightweight CSS/SVG visuals.
 
 ## State and realtime model
 
 Use the Supabase browser client with Supabase Realtime Presence and Broadcast. Each browser instance gets a random participant ID stored for the lifetime of the room session; nickname is presentation-only.
 
 ### Presence
-Track participant ID, nickname, ready state, and last-seen presence. Limit a room to two active participants. A departed participant releases their slot after Presence reports departure; show a reconnect/waiting state rather than leaving a phantom player indefinitely.
+Track participant ID, nickname, ready state, avatar, host status, and the host's passage category. Limit a room to two active participants and reject nicknames that collide after case-folding and whitespace normalization. A departed participant releases their slot after Presence reports departure; show a reconnect/waiting state rather than leaving a phantom player indefinitely.
 
 ### Broadcast event envelope
 Every event includes a protocol version, room code, round ID, sender participant ID, and event type. Validate shape and room/round identity before applying an event. Avoid sending typed text or keystrokes; progress consists of character index and derived metrics.
@@ -49,6 +51,7 @@ Events:
 - `progress`: completed character index, WPM, accuracy, and elapsed-time sample; throttle to at most one update per 200 ms per sender, with a final update on completion.
 - `race-finish`: final metrics and finish timestamp.
 - `play-again`: new round request/state reset.
+- `emote`: one of four fixed supportive phrases; no free-text chat payload.
 
 Broadcast is low-latency but not durable or authoritative. Design for honest casual play: both clients validate event shape, use a shared start timestamp, and calculate their own local metrics. If one client initiates a countdown or round transition, peers accept it only when the room membership and current phase allow it. Keep race progress ephemeral; do not claim cheat-proof or server-authoritative timing.
 
@@ -62,6 +65,11 @@ Broadcast is low-latency but not durable or authoritative. Design for honest cas
 - Completing every character position ends the race even when some characters are incorrect; errors affect accuracy rather than blocking the finish.
 - Keep each typed character in its passage position so players can move the cursor and correct an earlier typo without shifting or retyping the remaining passage.
 - Nicknames are unique within a room, compared case-insensitively after trimming and collapsing whitespace.
+- Players pick a racer avatar before readying up. The host chooses the shared passage category from cozy quotes, bakery recipes, or code snippets.
+- Sweet Streak counts consecutive correct character entries, resets on an incorrect entry, and adds avatar sparkles at 15, 30, and 50.
+- Results show a compact SVG WPM history for each player. Sample progress locally and from throttled broadcast messages.
+- Sound effects and synthesized ambient lo-fi are separate, opt-in browser controls; do not play audio before an explicit user gesture.
+- Finish celebrations use short CSS animation and lightweight falling emoji; respect reduced-motion settings. Lobby/results emotes use a fixed allowlist.
 - Progress is clamped between zero and passage length. A completed passage emits an immediate final update regardless of throttle timing.
 - When both results arrive, compare completion times for winner/tie. If a player disconnects during a race, show an opponent-disconnected outcome and permit replay or exit.
 - On channel failure/reconnect, rejoin and reconstruct the visible state from Presence and the latest available broadcasts when possible; explain when a race cannot be recovered.

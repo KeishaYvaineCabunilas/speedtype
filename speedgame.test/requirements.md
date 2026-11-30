@@ -30,8 +30,18 @@ Build a polished, responsive 1v1 typing-race web game with Next.js App Router an
 
 ### Results and replay
 - Show a results modal with the winner indicated by a beret crown, both players' final WPM and accuracy, and completion time.
+- Show each player's WPM sparkline for the race and the player's best Sweet Streak.
 - Provide **Play Again** to start a new round in the same room with a fresh shared passage and reset race state.
 - Make ties and abandoned/disconnected races understandable rather than presenting a misleading winner.
+
+### Race customization and friendly interactions
+- Let each player choose Pompompurin, Muffin, Scone, or a pudding-cup avatar in the lobby; keep each selection visible on the race track.
+- Let the host choose Cozy Quotes, Bakery Recipes, or Code Snippets; synchronize the category and share one passage for both players.
+- Allow correction of individual typed characters without shifting the rest of the passage. Finishing the passage advances the race even with typos, and accuracy reflects errors.
+- Track consecutive correct keystrokes as a Sweet Streak. Reset it on an error and add sparkling stars behind the avatar at 15, 30, and 50 keystrokes.
+- Offer optional, user-controlled typing/typo/finish sounds and a separate soft synthetic lo-fi ambience toggle. Audio must be opt-in and require no downloaded audio assets.
+- Offer preset lobby and results emotes (Ganbare!, So fast!, Pudding power!, Rematch?) over realtime broadcast; do not add free-text chat.
+- Celebrate a finish with a short wobble/bounce and falling berets and pudding cups; respect reduced-motion preferences.
 
 ### Shared layout and responsive behavior
 - Use a cute header with mascot, game title, and room-code pill/copy-link control when in a room.

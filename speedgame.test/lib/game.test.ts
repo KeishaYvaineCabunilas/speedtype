@@ -5,11 +5,14 @@ import {
   clearTypedCharacterAt,
   hasNicknameConflict,
   isPassageComplete,
+  getStreakMilestone,
   normalizeNickname,
+  nextStreak,
   normalizeRoomCode,
   parseRaceMessage,
   ROOM_CODE_PATTERN,
   setTypedCharacterAt,
+  toSparklinePoints,
 } from "./game";
 
 describe("calculateMetrics", () => {
@@ -19,6 +22,7 @@ describe("calculateMetrics", () => {
       accuracy: 100,
       elapsedMs: 60_000,
       progress: 5 / 11,
+      streak: 0,
     });
   });
 
@@ -28,6 +32,7 @@ describe("calculateMetrics", () => {
       accuracy: 80,
       elapsedMs: 30_000,
       progress: 4 / 5,
+      streak: 0,
     });
   });
 
@@ -37,6 +42,7 @@ describe("calculateMetrics", () => {
       accuracy: 100,
       elapsedMs: 0,
       progress: 0,
+      streak: 0,
     });
   });
 });
@@ -60,6 +66,7 @@ describe("slot-based typing", () => {
       accuracy: 80,
       elapsedMs: 30_000,
       progress: 1,
+      streak: 0,
     });
   });
 
@@ -85,6 +92,17 @@ describe("slot-based typing", () => {
     expect(hasNicknameConflict(players, "player-2", "CaramelPup")).toBe(false);
     expect(hasNicknameConflict(players, "player-1", "PuddingPal")).toBe(false);
   });
+
+  it("tracks sweet streak milestones and builds a speed graph", () => {
+    expect(nextStreak(14, true)).toBe(15);
+    expect(nextStreak(15, false)).toBe(0);
+    expect(getStreakMilestone(14)).toBeNull();
+    expect(getStreakMilestone(15)).toBe(15);
+    expect(getStreakMilestone(30)).toBe(30);
+    expect(getStreakMilestone(50)).toBe(50);
+    expect(toSparklinePoints([0, 30, 60])).toBe("0,64 120,32 240,0");
+    expect(toSparklinePoints([])).toBe("");
+  });
 });
 
 describe("parseRaceMessage", () => {
@@ -95,7 +113,7 @@ describe("parseRaceMessage", () => {
       roundId: "round-1",
       senderId: "player-2",
       type: "progress",
-      metrics: { wpm: 42, accuracy: 96, elapsedMs: 15_000, progress: 0.5 },
+      metrics: { wpm: 42, accuracy: 96, elapsedMs: 15_000, progress: 0.5, streak: 8 },
     };
     expect(parseRaceMessage(message, "ABCD")).toEqual(message);
   });

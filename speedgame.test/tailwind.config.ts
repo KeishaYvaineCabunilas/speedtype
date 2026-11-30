@@ -19,9 +19,20 @@ const config: Config = {
           "0%, 100%": { transform: "translateY(0)" },
           "50%": { transform: "translateY(-8px)" },
         },
+        "finish-bounce": {
+          "0%, 100%": { transform: "scale(1)" },
+          "35%": { transform: "scale(1.025) rotate(-1deg)" },
+          "70%": { transform: "scale(0.99) rotate(1deg)" },
+        },
+        confetti: {
+          "0%": { transform: "translateY(-5vh) rotate(0deg)", opacity: "1" },
+          "100%": { transform: "translateY(110vh) rotate(720deg)", opacity: "0" },
+        },
       },
       animation: {
         bob: "bob 1.8s ease-in-out infinite",
+        "finish-bounce": "finish-bounce 650ms ease-in-out",
+        confetti: "confetti 2.2s ease-in forwards",
       },
       fontFamily: {
         mono: ["var(--font-mono)", "monospace"],

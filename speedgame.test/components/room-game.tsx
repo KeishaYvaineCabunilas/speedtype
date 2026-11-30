@@ -18,15 +18,24 @@ import { PupMark } from "@/components/home-screen";
 import {
   calculateSlotMetrics,
   clearTypedCharacterAt,
+  getAvatar,
+  getPassage,
+  getStreakMilestone,
   hasNicknameConflict,
   isPassageComplete,
+  LOBBY_EMOTES,
   makeRoomCode,
   normalizeNickname,
   normalizeRoomCode,
+  nextStreak,
   parseRaceMessage,
-  PASSAGES,
+  PASSAGE_CATEGORIES,
+  PLAYER_AVATARS,
   ROOM_CODE_PATTERN,
   setTypedCharacterAt,
+  toSparklinePoints,
+  type PassageCategory,
+  type PlayerAvatarId,
   type PlayerPresence,
   type RaceFinish,
   type RaceMessage,
@@ -42,6 +51,8 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const code = normalizeRoomCode(rawCode);
   const supabase = useMemo(() => getSupabaseClient(), []);
   const [nickname, setNickname] = useState("PuddingPal");
+  const [avatar, setAvatar] = useState<PlayerAvatarId>("pompompurin");
+  const [category, setCategory] = useState<PassageCategory>("quotes");
   const [participantId, setParticipantId] = useState("");
   const [isHost, setIsHost] = useState(false);
   const [players, setPlayers] = useState<PlayerPresence[]>([]);
@@ -57,10 +68,25 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const [progress, setProgress] = useState<Record<string, PlayerProgress>>({});
   const [finishes, setFinishes] = useState<Record<string, RaceFinish>>({});
   const [copied, setCopied] = useState(false);
+  const [soundEffects, setSoundEffects] = useState(false);
+  const [lofiMusic, setLofiMusic] = useState(false);
+  const [streak, setStreak] = useState(0);
+  const [bestStreak, setBestStreak] = useState(0);
+  const [wpmHistory, setWpmHistory] = useState<Record<string, number[]>>({});
+  const [activeEmote, setActiveEmote] = useState<{ senderId: string; text: string } | null>(null);
+  const [celebrating, setCelebrating] = useState(false);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const roundIdRef = useRef("");
   const cursorIndexRef = useRef(0);
+  const streakRef = useRef(0);
+  const bestStreakRef = useRef(0);
+  const lastGraphSampleAtRef = useRef<Record<string, number>>({});
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const ambientNodesRef = useRef<OscillatorNode[]>([]);
+  const ambientGainRef = useRef<GainNode | null>(null);
+  const playerSettingsRef = useRef({ avatar, category });
+  const soundEffectsRef = useRef(soundEffects);
   const lastBroadcastAt = useRef(0);
   const countdownScheduled = useRef(false);
   const finishedRef = useRef(false);
@@ -73,6 +99,14 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     setNickname(normalizeNickname(window.sessionStorage.getItem("pudding-racer:nickname") || "PuddingPal"));
     setIsHost(new URLSearchParams(window.location.search).get("create") === "1");
   }, []);
+
+  useEffect(() => {
+    playerSettingsRef.current = { avatar, category };
+  }, [avatar, category]);
+
+  useEffect(() => {
+    soundEffectsRef.current = soundEffects;
+  }, [soundEffects]);
 
   useEffect(() => {
     playersRef.current = players;
@@ -91,14 +125,110 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   }, []);
 
   const trackPresence = useCallback(
-    async (ready: boolean) => {
+    async (
+      ready: boolean,
+      selectedCategory = playerSettingsRef.current.category,
+      selectedAvatar = playerSettingsRef.current.avatar,
+    ) => {
       const channel = channelRef.current;
       if (!channel || !participantId) return;
-      const status = await channel.track({ participantId, nickname, ready, host: isHost });
+      const status = await channel.track({
+        participantId,
+        nickname,
+        ready,
+        host: isHost,
+        avatar: selectedAvatar,
+        category: selectedCategory,
+      });
       if (status !== "ok") setNotice("Your ready status could not be updated. Please try again.");
     },
     [isHost, nickname, participantId],
   );
+
+  const recordWpmSample = useCallback((playerId: string, wpm: number, force = false) => {
+    const now = Date.now();
+    if (!force && now - (lastGraphSampleAtRef.current[playerId] || 0) < 900) return;
+    lastGraphSampleAtRef.current[playerId] = now;
+    setWpmHistory((current) => ({
+      ...current,
+      [playerId]: [...(current[playerId] || []), wpm].slice(-60),
+    }));
+  }, []);
+
+  const playSound = useCallback((kind: "click" | "typo" | "finish") => {
+    if (!soundEffectsRef.current) return;
+    try {
+      const audio = audioContextRef.current ?? new AudioContext();
+      audioContextRef.current = audio;
+      if (audio.state === "suspended") void audio.resume();
+      const notes = kind === "finish" ? [523, 659, 784, 1047] : kind === "typo" ? [220, 165] : [780];
+      notes.forEach((frequency, index) => {
+        const oscillator = audio.createOscillator();
+        const gain = audio.createGain();
+        oscillator.type = kind === "click" ? "triangle" : "sine";
+        oscillator.frequency.value = frequency;
+        const start = audio.currentTime + index * (kind === "finish" ? 0.12 : 0.08);
+        gain.gain.setValueAtTime(kind === "click" ? 0.045 : 0.08, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + (kind === "click" ? 0.045 : 0.14));
+        oscillator.connect(gain);
+        gain.connect(audio.destination);
+        oscillator.start(start);
+        oscillator.stop(start + 0.15);
+      });
+    } catch {
+      setNotice("Audio is unavailable in this browser.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!lofiMusic) {
+      ambientGainRef.current?.gain.setTargetAtTime(
+        0,
+        audioContextRef.current?.currentTime ?? 0,
+        0.1,
+      );
+      ambientNodesRef.current.forEach((node) => node.stop());
+      ambientNodesRef.current = [];
+      ambientGainRef.current = null;
+      return;
+    }
+
+    try {
+      const audio = audioContextRef.current ?? new AudioContext();
+      audioContextRef.current = audio;
+      if (audio.state === "suspended") void audio.resume();
+      const gain = audio.createGain();
+      gain.gain.value = 0.012;
+      gain.connect(audio.destination);
+      ambientGainRef.current = gain;
+
+      const oscillators = [174.61, 220, 261.63].map((frequency) => {
+        const oscillator = audio.createOscillator();
+        oscillator.type = "sine";
+        oscillator.frequency.value = frequency;
+        oscillator.connect(gain);
+        oscillator.start();
+        return oscillator;
+      });
+      ambientNodesRef.current = oscillators;
+    } catch {
+      setLofiMusic(false);
+      setNotice("Lo-fi audio is unavailable in this browser.");
+    }
+
+    return () => {
+      ambientNodesRef.current.forEach((node) => node.stop());
+      ambientNodesRef.current = [];
+      ambientGainRef.current = null;
+    };
+  }, [lofiMusic]);
+
+  useEffect(() => {
+    return () => {
+      ambientNodesRef.current.forEach((node) => node.stop());
+      void audioContextRef.current?.close();
+    };
+  }, []);
 
   useEffect(() => {
     if (!ROOM_CODE_PATTERN.test(code)) {
@@ -132,6 +262,10 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       const hadOpponent = playersRef.current.some((player) => player.participantId !== participantId);
       const hasOpponent = current.some((player) => player.participantId !== participantId);
       setPlayers(current);
+      const hostPlayer = current.find((player) => player.host);
+      if (hostPlayer && hostPlayer.category in PASSAGE_CATEGORIES) {
+        setCategory(hostPlayer.category);
+      }
 
       if (hasNicknameConflict(current, participantId, nickname)) {
         setPhase("error");
@@ -169,15 +303,26 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         setCursorIndex(0);
         setProgress({});
         setFinishes({});
+        setWpmHistory({});
+        lastGraphSampleAtRef.current = {};
+        streakRef.current = 0;
+        bestStreakRef.current = 0;
+        setStreak(0);
+        setBestStreak(0);
         finishedRef.current = false;
         setPhase("countdown");
         setNotice("");
       } else if (message.type === "progress" && message.roundId === roundIdRef.current) {
+        recordWpmSample(message.senderId, message.metrics.wpm);
         setProgress((current) => ({
           ...current,
           [message.senderId]: { ...message.metrics, updatedAt: Date.now() },
         }));
       } else if (message.type === "finish" && message.roundId === roundIdRef.current) {
+        recordWpmSample(message.senderId, message.metrics.wpm, true);
+        setCelebrating(true);
+        window.setTimeout(() => setCelebrating(false), 2600);
+        playSound("finish");
         const result: RaceFinish = {
           participantId: message.senderId,
           metrics: message.metrics,
@@ -201,10 +346,16 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         setGoVisible(false);
         setProgress({});
         setFinishes({});
+        setWpmHistory({});
+        lastGraphSampleAtRef.current = {};
+        setActiveEmote(null);
         finishedRef.current = false;
         setRoundId(message.roundId);
         setNotice("New round! Both players can ready up when they are set.");
         void trackPresence(false);
+      } else if (message.type === "emote") {
+        setActiveEmote({ senderId: message.senderId, text: message.text });
+        window.setTimeout(() => setActiveEmote(null), 2400);
       }
     });
 
@@ -234,7 +385,14 @@ export function RoomGame({ code: rawCode }: { code: string }) {
           return;
         }
 
-        const trackStatus = await channel.track({ participantId, nickname, ready: false, host: isHost });
+        const trackStatus = await channel.track({
+          participantId,
+          nickname,
+          ready: false,
+          host: isHost,
+          avatar: playerSettingsRef.current.avatar,
+          category: playerSettingsRef.current.category,
+        });
         if (trackStatus !== "ok") {
           setPhase("error");
           setNotice("Could not join this room. Check your connection and try again.");
@@ -267,7 +425,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       channelRef.current = null;
       void channel.unsubscribe();
     };
-  }, [code, isHost, nickname, participantId, supabase, trackPresence]);
+  }, [code, isHost, nickname, participantId, playSound, recordWpmSample, supabase, trackPresence]);
 
   useEffect(() => {
     if (phase !== "countdown" || !countdownAt) return;
@@ -312,7 +470,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       }
 
       const nextRoundId = crypto.randomUUID();
-      const nextPassage = PASSAGES[Math.floor(Math.random() * PASSAGES.length)];
+      const nextPassage = getPassage(playerSettingsRef.current.category);
       const startAt = Date.now() + 3000;
       roundIdRef.current = nextRoundId;
       setRoundId(nextRoundId);
@@ -324,6 +482,12 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       setCursorIndex(0);
       setProgress({});
       setFinishes({});
+      setWpmHistory({});
+      lastGraphSampleAtRef.current = {};
+      streakRef.current = 0;
+      bestStreakRef.current = 0;
+      setStreak(0);
+      setBestStreak(0);
       finishedRef.current = false;
       setPhase("countdown");
       setNotice("");
@@ -344,12 +508,25 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     };
   }, [code, isHost, participantId, phase, players, send]);
 
+  useEffect(() => {
+    if (phase !== "racing") return;
+    recordWpmSample(
+      participantId,
+      calculateSlotMetrics(
+        typedCharactersRef.current,
+        passage,
+        Math.max(0, clockNow - countdownAt),
+        streakRef.current,
+      ).wpm,
+    );
+  }, [clockNow, countdownAt, participantId, passage, phase, recordWpmSample]);
+
   const elapsedMs = phase === "racing" || phase === "results"
     ? Math.max(0, (phase === "racing" ? clockNow : Date.now()) - countdownAt)
     : 0;
   const myMetrics = useMemo(
-    () => calculateSlotMetrics(typedCharacters, passage, elapsedMs),
-    [elapsedMs, passage, typedCharacters],
+    () => calculateSlotMetrics(typedCharacters, passage, elapsedMs, streak),
+    [elapsedMs, passage, streak, typedCharacters],
   );
 
   useEffect(() => {
@@ -359,12 +536,14 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       typedCharactersRef.current,
       passage,
       Math.max(0, now - countdownAt),
+      streakRef.current,
     );
     const completed = isPassageComplete(typedCharactersRef.current, passage);
 
     if (completed && !finishedRef.current) {
       finishedRef.current = true;
       const finalMetrics = { ...metrics, progress: 1 };
+      recordWpmSample(participantId, finalMetrics.wpm, true);
       setProgress((current) => ({
         ...current,
         [participantId]: { ...finalMetrics, updatedAt: now },
@@ -383,6 +562,9 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         ...current,
         [participantId]: { participantId, metrics: finalMetrics, finishedAt: now },
       }));
+      setCelebrating(true);
+      window.setTimeout(() => setCelebrating(false), 2600);
+      playSound("finish");
       return;
     }
 
@@ -399,7 +581,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       });
     }, wait);
     return () => window.clearTimeout(timer);
-  }, [code, countdownAt, participantId, passage, phase, roundId, send, typedCharacters]);
+  }, [code, countdownAt, participantId, passage, phase, playSound, recordWpmSample, roundId, send, typedCharacters]);
 
   useEffect(() => {
     if (phase !== "racing" || Object.keys(finishes).length < 2) return;
@@ -429,6 +611,17 @@ export function RoomGame({ code: rawCode }: { code: string }) {
 
   function recordCharacter(character: string) {
     if (phase !== "racing" || finishedRef.current || cursorIndexRef.current >= passage.length) return;
+    const correct = character === passage[cursorIndexRef.current];
+    const nextSweetStreak = nextStreak(streakRef.current, correct);
+    streakRef.current = nextSweetStreak;
+    setStreak(nextSweetStreak);
+    if (correct) {
+      bestStreakRef.current = Math.max(bestStreakRef.current, nextSweetStreak);
+      setBestStreak(bestStreakRef.current);
+      playSound("click");
+    } else {
+      playSound("typo");
+    }
     const next = setTypedCharacterAt(
       typedCharactersRef.current,
       cursorIndexRef.current,
@@ -518,11 +711,34 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     setCursorIndex(0);
     setProgress({});
     setFinishes({});
+    setWpmHistory({});
+    lastGraphSampleAtRef.current = {};
+    streakRef.current = 0;
+    bestStreakRef.current = 0;
+    setStreak(0);
+    setBestStreak(0);
+    setCelebrating(false);
+    setActiveEmote(null);
     finishedRef.current = false;
     countdownScheduled.current = false;
     setNotice("New round! Both players can ready up when they are set.");
     send(replayMessage);
     void trackPresence(false);
+  }
+
+  function sendEmote(text: (typeof LOBBY_EMOTES)[number]) {
+    if (phase !== "lobby" && phase !== "results") return;
+    const message: RaceMessage = {
+      version: 1,
+      roomCode: code,
+      roundId: roundIdRef.current || "lobby",
+      senderId: participantId,
+      type: "emote",
+      text,
+    };
+    setActiveEmote({ senderId: participantId, text });
+    window.setTimeout(() => setActiveEmote(null), 2400);
+    send(message);
   }
 
   async function leaveRoom() {
@@ -575,7 +791,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
               </span>
             </span>
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="rounded-full border-2 border-caramel/20 bg-white/80 px-3 py-2 text-xs font-black text-caramel/60">
               ROOM
             </span>
@@ -590,6 +806,22 @@ export function RoomGame({ code: rawCode }: { code: string }) {
             >
               {copied ? "Copied!" : "Copy link"}
             </button>
+            <button
+              aria-pressed={soundEffects}
+              className="rounded-full border-2 border-caramel/20 bg-white px-3 py-2 text-xs font-black hover:bg-pudding/30"
+              onClick={() => setSoundEffects((enabled) => !enabled)}
+              type="button"
+            >
+              {soundEffects ? "🔔 Sounds on" : "🔕 Sounds"}
+            </button>
+            <button
+              aria-pressed={lofiMusic}
+              className="rounded-full border-2 border-caramel/20 bg-white px-3 py-2 text-xs font-black hover:bg-pudding/30"
+              onClick={() => setLofiMusic((enabled) => !enabled)}
+              type="button"
+            >
+              {lofiMusic ? "🎵 Lo-fi on" : "🎵 Lo-fi"}
+            </button>
           </div>
         </header>
 
@@ -597,6 +829,11 @@ export function RoomGame({ code: rawCode }: { code: string }) {
           {notice && (
             <p className="mb-4 rounded-xl border-2 border-caramel/15 bg-white/80 px-4 py-3 text-center text-sm font-bold text-caramel/75" role="status">
               {notice}
+            </p>
+          )}
+          {activeEmote && (
+            <p className="fixed left-1/2 top-20 z-20 -translate-x-1/2 rounded-full border-2 border-caramel bg-blush px-5 py-3 text-lg font-black shadow-bubbly" role="status">
+              {players.find((player) => player.participantId === activeEmote.senderId)?.nickname || "A pal"}: {activeEmote.text}
             </p>
           )}
 
@@ -618,6 +855,46 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 <PlayerCard player={ownPlayer} isSelf />
                 <PlayerCard player={opponent} />
               </div>
+              <div className="mt-6">
+                <p className="mb-3 text-center text-xs font-black uppercase tracking-[0.16em] text-caramel/60">
+                  Pick your racer
+                </p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {PLAYER_AVATARS.map((option) => (
+                    <button
+                      aria-pressed={avatar === option.id}
+                      className={`rounded-2xl border-2 px-2 py-3 text-center transition ${avatar === option.id ? "border-caramel bg-pudding shadow-[0_3px_0_#5C3A21]" : "border-caramel/20 bg-white hover:bg-pudding/30"}`}
+                      key={option.id}
+                      onClick={() => {
+                        setAvatar(option.id);
+                        void trackPresence(isReady, category, option.id);
+                      }}
+                      type="button"
+                    >
+                      <span className="block text-2xl" aria-hidden="true">{option.emoji}</span>
+                      <span className="mt-1 block text-xs font-black">{option.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {isHost && (
+                <label className="mx-auto mt-5 block max-w-sm text-center text-sm font-black">
+                  Choose the passage for both racers
+                  <select
+                    className="mt-2 block w-full rounded-xl border-2 border-caramel/25 bg-white px-3 py-2 font-bold"
+                    onChange={(event) => {
+                      const nextCategory = event.target.value as PassageCategory;
+                      setCategory(nextCategory);
+                      void trackPresence(isReady, nextCategory, avatar);
+                    }}
+                    value={category}
+                  >
+                    {Object.entries(PASSAGE_CATEGORIES).map(([key, value]) => (
+                      <option key={key} value={key}>{value.label} · {value.difficulty}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="mt-6 flex flex-col items-center gap-3">
                 <button
                   className={`rounded-2xl border-[3px] border-caramel px-8 py-3 text-lg font-black shadow-[0_4px_0_#5C3A21] transition active:translate-y-1 active:shadow-none ${isReady ? "bg-blush/70" : "bg-pudding hover:-translate-y-0.5"}`}
@@ -635,12 +912,13 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                       : "Race begins when both players are ready."}
                 </p>
               </div>
+              <EmoteBar onSend={sendEmote} />
             </div>
           )}
 
           {(phase === "countdown" || phase === "racing" || phase === "results") && (
             <div className="space-y-4">
-              <section aria-label="Race progress" className="rounded-[2rem] border-[3px] border-caramel bg-butter p-4 shadow-[0_6px_0_#5C3A21] sm:p-6">
+              <section aria-label="Race progress" className={`rounded-[2rem] border-[3px] border-caramel bg-butter p-4 shadow-[0_6px_0_#5C3A21] sm:p-6 ${celebrating ? "animate-finish-bounce" : ""}`}>
                 <div className="mb-4 flex items-center justify-between">
                   <h1 className="text-lg font-black sm:text-xl">Pudding Pup Speedway</h1>
                   <span className="rounded-full bg-white px-3 py-1 text-xs font-black text-caramel/60">
@@ -649,17 +927,19 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 </div>
                 <TrackLane
                   label={`${nickname} (you)`}
-                  emoji="🐶"
+                  emoji={getAvatar(avatar).emoji}
                   progress={localProgress.progress}
                   color="bg-pudding"
                   wpm={myMetrics.wpm}
+                  streak={streak}
                 />
                 <TrackLane
                   label={opponent?.nickname || "Your pal"}
-                  emoji="🐕"
+                  emoji={getAvatar(opponent?.avatar).emoji}
                   progress={opponentProgress?.progress || 0}
                   color="bg-blush"
                   wpm={opponentProgress?.wpm || 0}
+                  streak={opponentProgress?.streak || 0}
                 />
               </section>
 
@@ -733,10 +1013,11 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 )}
               </section>
 
-              <div className="grid grid-cols-3 gap-2 sm:gap-4">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-4">
                 <StatPill label="WPM" value={String(myMetrics.wpm)} icon="⚡" />
                 <StatPill label="Accuracy" value={`${myMetrics.accuracy}%`} icon="🎯" />
                 <StatPill label="Time" value={formatTime(elapsedMs)} icon="⏱️" />
+                <StatPill label="Sweet Streak" value={`${streak} · best ${bestStreak}`} icon="⭐" />
               </div>
 
               {phase === "results" && (
@@ -746,7 +1027,9 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                   winner={tied ? undefined : winner}
                   tied={tied}
                   disconnected={players.length < 2}
+                  wpmHistory={wpmHistory}
                   onPlayAgain={requestReplay}
+                  onSendEmote={sendEmote}
                 />
               )}
             </div>
@@ -759,6 +1042,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
             Leave room
           </button>
         </footer>
+        {celebrating && <CelebrationConfetti />}
       </div>
     </main>
   );
@@ -789,14 +1073,17 @@ function TrackLane({
   progress,
   color,
   wpm,
+  streak,
 }: {
   label: string;
   emoji: string;
   progress: number;
   color: string;
   wpm: number;
+  streak: number;
 }) {
   const clamped = Math.max(0, Math.min(1, progress));
+  const milestone = getStreakMilestone(streak);
   return (
     <div className="mb-4 last:mb-0">
       <div className="mb-2 flex items-center justify-between gap-2 text-xs font-black sm:text-sm">
@@ -807,7 +1094,12 @@ function TrackLane({
         <div className={`absolute inset-y-0 left-0 rounded-full ${color} opacity-50 transition-[width] duration-300 ease-out`} style={{ width: `${clamped * 100}%` }} />
         <div className="absolute inset-y-0 left-2 right-2 flex items-center">
           <span className="absolute -translate-x-1/2 text-2xl transition-[left] duration-300 ease-out motion-reduce:transition-none" style={{ left: `calc(${clamped * 100}% - ${clamped * 16}px)` }}>
-            {emoji}
+            {milestone && (
+              <span className="absolute -left-4 top-1/2 -z-10 -translate-y-1/2 whitespace-nowrap text-sm" aria-label={`${milestone} sweet streak`}>
+                ✨⭐✨
+              </span>
+            )}
+            <span className="relative z-10">{emoji}</span>
           </span>
           <span className="absolute right-0 text-xs" aria-hidden="true">🏁</span>
         </div>
@@ -833,14 +1125,18 @@ function ResultsModal({
   winner,
   tied,
   disconnected,
+  wpmHistory,
   onPlayAgain,
+  onSendEmote,
 }: {
   finishes: Record<string, RaceFinish>;
   players: PlayerPresence[];
   winner?: RaceFinish;
   tied: boolean;
   disconnected: boolean;
+  wpmHistory: Record<string, number[]>;
   onPlayAgain: () => void;
+  onSendEmote: (text: (typeof LOBBY_EMOTES)[number]) => void;
 }) {
   const results = Object.values(finishes).sort((a, b) => a.finishedAt - b.finishedAt);
   return (
@@ -869,12 +1165,18 @@ function ResultsModal({
             const player = players.find((entry) => entry.participantId === result.participantId);
             return (
               <div className="flex items-center gap-3 rounded-2xl border-2 border-caramel/15 bg-butter p-4 text-left" key={result.participantId}>
-                <span className="text-2xl" aria-hidden="true">{result.participantId === winner?.participantId && !tied ? "🎩" : "🐶"}</span>
+                <span className="text-2xl" aria-hidden="true">
+                  {result.participantId === winner?.participantId && !tied ? "🎩" : getAvatar(player?.avatar).emoji}
+                </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-black">{player?.nickname || "Pudding pal"}</p>
                   <p className="text-xs font-bold text-caramel/60">
                     {result.metrics.wpm} WPM · {result.metrics.accuracy}% accuracy · {formatTime(result.metrics.elapsedMs)}
                   </p>
+                  <WpmSparkline
+                    values={wpmHistory[result.participantId] || [result.metrics.wpm]}
+                    label={`${player?.nickname || "Player"} WPM history`}
+                  />
                 </div>
               </div>
             );
@@ -887,7 +1189,75 @@ function ResultsModal({
         >
           Play Again
         </button>
+        <EmoteBar onSend={onSendEmote} />
       </section>
+    </div>
+  );
+}
+
+function EmoteBar({ onSend }: { onSend: (text: (typeof LOBBY_EMOTES)[number]) => void }) {
+  return (
+    <div className="mt-5">
+      <p className="mb-2 text-center text-xs font-black uppercase tracking-wide text-caramel/55">
+        Send a little cheer
+      </p>
+      <div className="flex flex-wrap justify-center gap-2">
+        {LOBBY_EMOTES.map((emote) => (
+          <button
+            className="rounded-full border-2 border-caramel/20 bg-white px-3 py-2 text-xs font-black transition hover:-translate-y-0.5 hover:bg-blush/40"
+            key={emote}
+            onClick={() => onSend(emote)}
+            type="button"
+          >
+            {emote}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function WpmSparkline({ values, label }: { values: number[]; label: string }) {
+  const points = toSparklinePoints(values);
+  return (
+    <div className="mt-2">
+      <p className="text-[10px] font-black uppercase tracking-wide text-caramel/50">WPM over time</p>
+      <svg
+        aria-label={label}
+        className="mt-1 h-12 w-full overflow-visible"
+        role="img"
+        viewBox="0 0 240 64"
+      >
+        <polyline
+          fill="none"
+          points={points}
+          stroke="#D99D08"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="5"
+        />
+      </svg>
+    </div>
+  );
+}
+
+function CelebrationConfetti() {
+  const pieces = Array.from({ length: 22 }, (_, index) => ({
+    left: `${(index * 47 + 11) % 100}%`,
+    delay: `${(index % 7) * 0.09}s`,
+    icon: index % 2 === 0 ? "🎩" : "🍮",
+  }));
+  return (
+    <div className="pointer-events-none fixed inset-0 z-30 overflow-hidden" aria-hidden="true">
+      {pieces.map((piece, index) => (
+        <span
+          className="absolute top-[-2rem] animate-confetti text-xl"
+          key={index}
+          style={{ left: piece.left, animationDelay: piece.delay }}
+        >
+          {piece.icon}
+        </span>
+      ))}
     </div>
   );
 }

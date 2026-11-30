@@ -1,10 +1,54 @@
-export const PASSAGES = [
-  "A tiny pudding pup naps beneath the warm afternoon sun.",
-  "Kindness is a little treat you can share every day.",
-  "The sleepy puppy found a golden beret by the garden gate.",
-  "Slow paws, soft clouds, and one very important snack.",
-  "const cozy = true;\nwhile (cozy) { shareTreats(); wagTail(); }",
-];
+export const PASSAGE_CATEGORIES = {
+  quotes: {
+    label: "Cozy Quotes",
+    difficulty: "Easy",
+    passages: [
+      "A tiny pudding pup naps beneath the warm afternoon sun.",
+      "Kindness is a little treat you can share every day.",
+      "Slow paws, soft clouds, and one very important snack.",
+    ],
+  },
+  recipes: {
+    label: "Bakery Recipes",
+    difficulty: "Medium",
+    passages: [
+      "Mix 2 cups flour, 1 egg, and a spoonful of honey.",
+      "Bake the little berry buns at 350°F for 12 minutes!",
+      "Stir gently; add cinnamon, sugar, and a pinch of love.",
+    ],
+  },
+  code: {
+    label: "Code Snippets",
+    difficulty: "Hard",
+    passages: [
+      "const pup = { mood: \"cozy\", treats: 3 };",
+      "if (snackCount > 0) { share(\"pudding!\"); }",
+      "function wag(tail: boolean) { return tail && true; }",
+    ],
+  },
+} as const;
+
+export type PassageCategory = keyof typeof PASSAGE_CATEGORIES;
+
+export const PLAYER_AVATARS = [
+  { id: "pompompurin", name: "Pompompurin", emoji: "🐶" },
+  { id: "muffin", name: "Muffin", emoji: "🐹" },
+  { id: "scone", name: "Scone", emoji: "🐭" },
+  { id: "pudding", name: "Pudding Cup", emoji: "🍮" },
+] as const;
+
+export type PlayerAvatarId = (typeof PLAYER_AVATARS)[number]["id"];
+
+export const LOBBY_EMOTES = ["Ganbare!", "So fast!", "Pudding power!", "Rematch?"] as const;
+
+export function getPassage(category: PassageCategory): string {
+  const passages = PASSAGE_CATEGORIES[category].passages;
+  return passages[Math.floor(Math.random() * passages.length)];
+}
+
+export function getAvatar(avatarId: string | undefined) {
+  return PLAYER_AVATARS.find((avatar) => avatar.id === avatarId) ?? PLAYER_AVATARS[0];
+}
 
 export const GUEST_NAMES = ["PuddingPal", "CaramelPup", "BiscuitBean", "MochiMutt"];
 export const ROOM_CODE_PATTERN = /^[A-Z0-9]{4}$/;
@@ -16,6 +60,8 @@ export type PlayerPresence = {
   nickname: string;
   ready: boolean;
   host: boolean;
+  avatar: PlayerAvatarId;
+  category: PassageCategory;
 };
 
 export type RaceMetrics = {
@@ -23,6 +69,7 @@ export type RaceMetrics = {
   accuracy: number;
   elapsedMs: number;
   progress: number;
+  streak: number;
 };
 
 export type RaceMessage =
@@ -58,6 +105,14 @@ export type RaceMessage =
       roundId: string;
       senderId: string;
       type: "replay";
+    }
+  | {
+      version: 1;
+      roomCode: string;
+      roundId: string;
+      senderId: string;
+      type: "emote";
+      text: (typeof LOBBY_EMOTES)[number];
     };
 
 export type RaceFinish = {
@@ -84,6 +139,7 @@ export function calculateMetrics(
     accuracy: attempted.length === 0 ? 100 : Math.round((correct / attempted.length) * 100),
     elapsedMs: Math.max(0, Math.round(elapsedMs)),
     progress: passage.length === 0 ? 0 : correct / passage.length,
+    streak: 0,
   };
 }
 
@@ -91,6 +147,7 @@ export function calculateSlotMetrics(
   typedCharacters: readonly string[],
   passage: string,
   elapsedMs: number,
+  streak = 0,
 ): RaceMetrics {
   let attempted = 0;
   let correct = 0;
@@ -107,6 +164,7 @@ export function calculateSlotMetrics(
     accuracy: attempted === 0 ? 100 : Math.round((correct / attempted) * 100),
     elapsedMs: Math.max(0, Math.round(elapsedMs)),
     progress: passage.length === 0 ? 0 : attempted / passage.length,
+    streak,
   };
 }
 
@@ -142,6 +200,28 @@ export function clearTypedCharacterAt(
 
 export function normalizeNickname(value: string): string {
   return value.trim().replace(/\s+/g, " ").slice(0, 18);
+}
+
+export function nextStreak(currentStreak: number, isCorrect: boolean): number {
+  return isCorrect ? currentStreak + 1 : 0;
+}
+
+export function getStreakMilestone(streak: number): number | null {
+  return streak >= 50 ? 50 : streak >= 30 ? 30 : streak >= 15 ? 15 : null;
+}
+
+export function toSparklinePoints(values: readonly number[], width = 240, height = 64): string {
+  if (values.length === 0) return "";
+  const max = Math.max(...values, 1);
+  const min = Math.min(...values, 0);
+  const range = Math.max(1, max - min);
+  return values
+    .map((value, index) => {
+      const x = values.length === 1 ? width : (index / (values.length - 1)) * width;
+      const y = height - ((value - min) / range) * height;
+      return `${x},${y}`;
+    })
+    .join(" ");
 }
 
 export function hasNicknameConflict(
@@ -196,16 +276,19 @@ export function parseRaceMessage(value: unknown, roomCode: string): RaceMessage 
       typeof metrics.accuracy !== "number" ||
       typeof metrics.elapsedMs !== "number" ||
       typeof metrics.progress !== "number" ||
+      typeof metrics.streak !== "number" ||
       !Number.isFinite(metrics.wpm) ||
       !Number.isFinite(metrics.accuracy) ||
       !Number.isFinite(metrics.elapsedMs) ||
       !Number.isFinite(metrics.progress) ||
+      !Number.isFinite(metrics.streak) ||
       metrics.wpm < 0 ||
       metrics.accuracy < 0 ||
       metrics.accuracy > 100 ||
       metrics.elapsedMs < 0 ||
       metrics.progress < 0 ||
-      metrics.progress > 1
+      metrics.progress > 1 ||
+      metrics.streak < 0
     ) {
       return null;
     }
@@ -217,5 +300,9 @@ export function parseRaceMessage(value: unknown, roomCode: string): RaceMessage 
     }
     return message as RaceMessage;
   }
-  return message.type === "replay" ? (message as RaceMessage) : null;
+  if (message.type === "replay") return message as RaceMessage;
+  return message.type === "emote" &&
+    LOBBY_EMOTES.some((emote) => emote === message.text)
+    ? (message as RaceMessage)
+    : null;
 }

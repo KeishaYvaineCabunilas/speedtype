@@ -22,6 +22,10 @@
 - [x] Implement results modal, winner/tie/disconnect outcomes, final metrics, and Play Again reset.
 - [x] Complete mobile behavior, keyboard focus/accessibility, reduced-motion handling, and error feedback.
 - [x] Allow players to finish with typos, correct individual characters without shifting the remaining passage, and reject duplicate room nicknames.
+- [x] Add lobby racer-avatar selection and host-controlled shared passage categories.
+- [x] Add optional browser-generated typing, typo, finish, and lo-fi audio.
+- [x] Add Sweet Streak milestones, lobby/results sticker emotes, and finish confetti.
+- [x] Add per-player WPM sparkline charts to race results.
 - [ ] Add or complete automated tests for state transitions and essential room interactions.
 
 ## Phase 5: Verification
@@ -29,4 +33,4 @@
 - [ ] Verify desktop/mobile layouts and two-client realtime behavior when Supabase credentials are available.
 - [x] Review Vercel deployment configuration and confirm all required setup steps are documented.
 
-The current package versions were upgraded after the initial checks. Rerun the verification tasks with Node.js 20.9 or newer; hosted realtime testing also requires Supabase credentials.
+The current package versions were upgraded after the initial checks. Rerun the verification tasks with Node.js 22.12 or newer (required by the current test tooling); hosted realtime testing also requires Supabase credentials.

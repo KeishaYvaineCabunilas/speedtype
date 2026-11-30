@@ -2,9 +2,18 @@
 
 A real-time 1v1 typing race built with Next.js App Router, TypeScript, Tailwind CSS, and Supabase Realtime Presence/Broadcast.
 
+## Game features
+
+- Choose Pompompurin, Muffin, Scone, or a pudding-cup racer in the lobby.
+- The host picks Cozy Quotes, Bakery Recipes, or Code Snippets for the shared race.
+- Correct typos in place by tapping a passage character or using the arrow keys.
+- Track a Sweet Streak, optional synthesized sound effects and lo-fi ambience, and friendly preset emotes.
+- Finish with a celebratory bounce and confetti; review each player's WPM sparkline after the race.
+- Solo practice is not included in the current version.
+
 ## Run locally
 
-1. Install Node.js 20.9 or newer.
+1. Use Node.js 22.12 or newer (required by the current test tooling).
 2. Copy `.env.example` to `.env.local`.
 3. Add a Supabase project URL and public anon key:
 
