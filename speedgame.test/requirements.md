@@ -20,13 +20,14 @@ Build a polished, responsive 1v1 typing-race web game with Next.js App Router an
 - Handle a player leaving or disconnecting before the race with a clear status and recoverable lobby state.
 
 ### Race
-- Render one shared cozy quote or short code snippet for both players.
+- Render one shared passage from Cozy Quotes, Bakery Recipes, or Fairy Tales for both players.
 - Highlight each character as correct, incorrect, or the active cursor position.
 - Accept typing locally without waiting for the network. Prevent paste, cut, drag/drop, and other insertion shortcuts into the race input.
 - Display live WPM, accuracy, elapsed time, and opponent progress.
 - Show two animated progress tracks with pudding-pup avatars that move according to each player's typing progress.
 - Throttle progress broadcasts to approximately one update every 200 ms; do not throttle local input or visible local stats.
-- End the race when a player completes the passage, with a defined outcome if both finish nearly simultaneously or a player disconnects.
+- Support a host-selected race style: First to finish, or a 60-second sprint scored by correct characters, with fewer errors as the tiebreaker.
+- End the race with a defined outcome if players tie or a player disconnects.
 
 ### Results and replay
 - Show a results modal with the winner indicated by a beret crown, both players' final WPM and accuracy, and completion time.
@@ -36,10 +37,12 @@ Build a polished, responsive 1v1 typing-race web game with Next.js App Router an
 
 ### Race customization and friendly interactions
 - Let each player choose Pompompurin, Muffin, Scone, or a pudding-cup avatar in the lobby; keep each selection visible on the race track.
-- Let the host choose Cozy Quotes, Bakery Recipes, or Code Snippets; synchronize the category and share one passage for both players.
+- Let the host choose Cozy Quotes, Bakery Recipes, or Fairy Tales; synchronize the category and share one passage for both players.
+- Let the host choose First to finish or a 60-second timed sprint; show remaining time and calculate sprint results from correct characters, then errors.
+- When a player finishes early in timed mode, lock their typing and show a small animated fairy-tale scene while the other player continues until time-up.
 - Allow correction of individual typed characters without shifting the rest of the passage. Finishing the passage advances the race even with typos, and accuracy reflects errors.
 - Track consecutive correct keystrokes as a Sweet Streak. Reset it on an error and add sparkling stars behind the avatar at 15, 30, and 50 keystrokes.
-- Offer optional, user-controlled typing/typo/finish sounds and a separate soft synthetic lo-fi ambience toggle. Audio must be opt-in and require no downloaded audio assets.
+- Offer optional, user-controlled typing/typo/finish sounds and a separate very soft, original music-box-style ambience toggle. Audio must be opt-in and require no downloaded audio assets.
 - Offer preset lobby and results emotes (Ganbare!, So fast!, Pudding power!, Rematch?) over realtime broadcast; do not add free-text chat.
 - Celebrate a finish with a short wobble/bounce and falling berets and pudding cups; respect reduced-motion preferences.
 
@@ -67,5 +70,7 @@ Build a polished, responsive 1v1 typing-race web game with Next.js App Router an
 - Progress updates are rate-limited to about 200 ms, while local typing remains responsive.
 - Paste-like insertion is blocked in the race input.
 - Results show consistent outcome and metrics, and **Play Again** resets the room for another round.
+- The host's passage category and race style are synchronized to both players.
+- In a 60-second sprint, both clients stop at the deadline and score by correct characters, with errors as the tiebreaker.
 - Core flows are usable at mobile and desktop viewport sizes.
 - The production build passes and the app can be configured for Vercel using documented environment variables.

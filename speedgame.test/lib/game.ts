@@ -17,18 +17,19 @@ export const PASSAGE_CATEGORIES = {
       "Stir gently; add cinnamon, sugar, and a pinch of love.",
     ],
   },
-  code: {
-    label: "Code Snippets",
-    difficulty: "Hard",
+  fairyTales: {
+    label: "Fairy Tales",
+    difficulty: "Storytime",
     passages: [
-      "const pup = { mood: \"cozy\", treats: 3 };",
-      "if (snackCount > 0) { share(\"pudding!\"); }",
-      "function wag(tail: boolean) { return tail && true; }",
+      "A little fox followed a trail of stars to a moonlit cake.",
+      "The kind princess shared her warm cloak with a sleepy dragon.",
+      "A tiny mouse found a golden key beneath the old oak tree.",
     ],
   },
 } as const;
 
 export type PassageCategory = keyof typeof PASSAGE_CATEGORIES;
+export type RaceMode = "finish-first" | "timed-sprint";
 
 export const PLAYER_AVATARS = [
   { id: "pompompurin", name: "Pompompurin", emoji: "🐶" },
@@ -62,6 +63,7 @@ export type PlayerPresence = {
   host: boolean;
   avatar: PlayerAvatarId;
   category: PassageCategory;
+  raceMode: RaceMode;
 };
 
 export type RaceMetrics = {
@@ -70,6 +72,8 @@ export type RaceMetrics = {
   elapsedMs: number;
   progress: number;
   streak: number;
+  correctCharacters: number;
+  errorCount: number;
 };
 
 export type RaceMessage =
@@ -81,6 +85,7 @@ export type RaceMessage =
       type: "countdown";
       passage: string;
       startAt: number;
+      raceMode: RaceMode;
     }
   | {
       version: 1;
@@ -96,6 +101,15 @@ export type RaceMessage =
       roundId: string;
       senderId: string;
       type: "finish";
+      metrics: RaceMetrics;
+      finishedAt: number;
+    }
+  | {
+      version: 1;
+      roomCode: string;
+      roundId: string;
+      senderId: string;
+      type: "sprint-end";
       metrics: RaceMetrics;
       finishedAt: number;
     }
@@ -121,6 +135,13 @@ export type RaceFinish = {
   finishedAt: number;
 };
 
+export function compareSprintScores(left: RaceMetrics, right: RaceMetrics): number {
+  if (left.correctCharacters !== right.correctCharacters) {
+    return left.correctCharacters - right.correctCharacters;
+  }
+  return right.errorCount - left.errorCount;
+}
+
 export function calculateMetrics(
   typedText: string,
   passage: string,
@@ -140,6 +161,8 @@ export function calculateMetrics(
     elapsedMs: Math.max(0, Math.round(elapsedMs)),
     progress: passage.length === 0 ? 0 : correct / passage.length,
     streak: 0,
+    correctCharacters: correct,
+    errorCount: attempted.length - correct,
   };
 }
 
@@ -165,6 +188,8 @@ export function calculateSlotMetrics(
     elapsedMs: Math.max(0, Math.round(elapsedMs)),
     progress: passage.length === 0 ? 0 : attempted / passage.length,
     streak,
+    correctCharacters: correct,
+    errorCount: attempted - correct,
   };
 }
 
@@ -263,12 +288,13 @@ export function parseRaceMessage(value: unknown, roomCode: string): RaceMessage 
   if (message.type === "countdown") {
     return typeof message.passage === "string" &&
       message.passage.length <= 280 &&
+      (message.raceMode === "finish-first" || message.raceMode === "timed-sprint") &&
       typeof message.startAt === "number" &&
       Number.isFinite(message.startAt)
       ? (message as RaceMessage)
       : null;
   }
-  if (message.type === "progress" || message.type === "finish") {
+  if (message.type === "progress" || message.type === "finish" || message.type === "sprint-end") {
     const metrics = message.metrics;
     if (
       !metrics ||
@@ -277,23 +303,29 @@ export function parseRaceMessage(value: unknown, roomCode: string): RaceMessage 
       typeof metrics.elapsedMs !== "number" ||
       typeof metrics.progress !== "number" ||
       typeof metrics.streak !== "number" ||
+      typeof metrics.correctCharacters !== "number" ||
+      typeof metrics.errorCount !== "number" ||
       !Number.isFinite(metrics.wpm) ||
       !Number.isFinite(metrics.accuracy) ||
       !Number.isFinite(metrics.elapsedMs) ||
       !Number.isFinite(metrics.progress) ||
       !Number.isFinite(metrics.streak) ||
+      !Number.isFinite(metrics.correctCharacters) ||
+      !Number.isFinite(metrics.errorCount) ||
       metrics.wpm < 0 ||
       metrics.accuracy < 0 ||
       metrics.accuracy > 100 ||
       metrics.elapsedMs < 0 ||
       metrics.progress < 0 ||
       metrics.progress > 1 ||
-      metrics.streak < 0
+      metrics.streak < 0 ||
+      metrics.correctCharacters < 0 ||
+      metrics.errorCount < 0
     ) {
       return null;
     }
     if (
-      message.type === "finish" &&
+      message.type !== "progress" &&
       (typeof message.finishedAt !== "number" || !Number.isFinite(message.finishedAt))
     ) {
       return null;

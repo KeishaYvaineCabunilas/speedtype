@@ -3,6 +3,7 @@ import {
   calculateMetrics,
   calculateSlotMetrics,
   clearTypedCharacterAt,
+  compareSprintScores,
   hasNicknameConflict,
   isPassageComplete,
   getStreakMilestone,
@@ -10,6 +11,7 @@ import {
   nextStreak,
   normalizeRoomCode,
   parseRaceMessage,
+  PASSAGE_CATEGORIES,
   type PlayerPresence,
   ROOM_CODE_PATTERN,
   setTypedCharacterAt,
@@ -24,6 +26,8 @@ describe("calculateMetrics", () => {
       elapsedMs: 60_000,
       progress: 5 / 11,
       streak: 0,
+      correctCharacters: 5,
+      errorCount: 0,
     });
   });
 
@@ -34,6 +38,8 @@ describe("calculateMetrics", () => {
       elapsedMs: 30_000,
       progress: 4 / 5,
       streak: 0,
+      correctCharacters: 4,
+      errorCount: 1,
     });
   });
 
@@ -44,6 +50,8 @@ describe("calculateMetrics", () => {
       elapsedMs: 0,
       progress: 0,
       streak: 0,
+      correctCharacters: 0,
+      errorCount: 0,
     });
   });
 });
@@ -54,6 +62,14 @@ describe("room code normalization", () => {
     expect(code).toBe("AB2D");
     expect(ROOM_CODE_PATTERN.test(code)).toBe(true);
     expect(ROOM_CODE_PATTERN.test("A-B")).toBe(false);
+  });
+});
+
+describe("fairy-tale passages", () => {
+  it("offers fairy tales instead of code snippets", () => {
+    expect(PASSAGE_CATEGORIES.fairyTales.label).toBe("Fairy Tales");
+    expect(PASSAGE_CATEGORIES.fairyTales.passages.length).toBeGreaterThan(0);
+    expect(Object.keys(PASSAGE_CATEGORIES)).not.toContain("code");
   });
 });
 
@@ -68,6 +84,8 @@ describe("slot-based typing", () => {
       elapsedMs: 30_000,
       progress: 1,
       streak: 0,
+      correctCharacters: 4,
+      errorCount: 1,
     });
   });
 
@@ -94,11 +112,23 @@ describe("slot-based typing", () => {
         host: true,
         avatar: "pompompurin",
         category: "quotes",
+        raceMode: "finish-first",
       },
     ];
     expect(hasNicknameConflict(players, "player-2", "puddingpal")).toBe(true);
     expect(hasNicknameConflict(players, "player-2", "CaramelPup")).toBe(false);
     expect(hasNicknameConflict(players, "player-1", "PuddingPal")).toBe(false);
+  });
+
+  it("uses correct characters first and fewer errors as the sprint tiebreaker", () => {
+    const accurate = calculateMetrics("abcde", "abcde", 60_000);
+    const moreErrors = calculateMetrics("abxde", "abcde", 60_000);
+    expect(compareSprintScores(accurate, moreErrors)).toBeGreaterThan(0);
+    expect(compareSprintScores(moreErrors, accurate)).toBeLessThan(0);
+    const sameCorrectFewerErrors = calculateMetrics("ab", "abcde", 60_000);
+    const sameCorrectMoreErrors = calculateMetrics("abx", "abcde", 60_000);
+    expect(compareSprintScores(sameCorrectFewerErrors, sameCorrectMoreErrors)).toBeGreaterThan(0);
+    expect(compareSprintScores(sameCorrectFewerErrors, { ...sameCorrectFewerErrors })).toBe(0);
   });
 
   it("tracks sweet streak milestones and builds a speed graph", () => {
@@ -121,7 +151,15 @@ describe("parseRaceMessage", () => {
       roundId: "round-1",
       senderId: "player-2",
       type: "progress",
-      metrics: { wpm: 42, accuracy: 96, elapsedMs: 15_000, progress: 0.5, streak: 8 },
+      metrics: {
+        wpm: 42,
+        accuracy: 96,
+        elapsedMs: 15_000,
+        progress: 0.5,
+        streak: 8,
+        correctCharacters: 42,
+        errorCount: 2,
+      },
     };
     expect(parseRaceMessage(message, "ABCD")).toEqual(message);
   });
@@ -140,5 +178,19 @@ describe("parseRaceMessage", () => {
         "ABCD",
       ),
     ).toBeNull();
+  });
+
+  it("accepts a synchronized timed-sprint countdown", () => {
+    const message = {
+      version: 1,
+      roomCode: "ABCD",
+      roundId: "round-2",
+      senderId: "player-1",
+      type: "countdown",
+      passage: "A little fox followed a star.",
+      startAt: 1_800_000_000_000,
+      raceMode: "timed-sprint",
+    };
+    expect(parseRaceMessage(message, "ABCD")).toEqual(message);
   });
 });

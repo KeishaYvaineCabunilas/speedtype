@@ -23,9 +23,11 @@
 - [x] Complete mobile behavior, keyboard focus/accessibility, reduced-motion handling, and error feedback.
 - [x] Allow players to finish with typos, correct individual characters without shifting the remaining passage, and reject duplicate room nicknames.
 - [x] Add lobby racer-avatar selection and host-controlled shared passage categories.
-- [x] Add optional browser-generated typing, typo, finish, and lo-fi audio.
+- [x] Add optional browser-generated typing, typo, finish, and very soft music-box ambience.
 - [x] Add Sweet Streak milestones, lobby/results sticker emotes, and finish confetti.
 - [x] Add per-player WPM sparkline charts to race results.
+- [x] Replace Code Snippets with Fairy Tales and add the host-selected First to finish / 60-second sprint modes.
+- [x] Score timed sprints by correct characters then error count, and show an animated mini story after an early finish.
 - [ ] Add or complete automated tests for state transitions and essential room interactions.
 
 ## Phase 5: Verification
