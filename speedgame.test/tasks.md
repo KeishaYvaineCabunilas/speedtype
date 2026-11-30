@@ -22,12 +22,12 @@
 - [x] Implement results modal, winner/tie/disconnect outcomes, final metrics, and Play Again reset.
 - [x] Complete mobile behavior, keyboard focus/accessibility, reduced-motion handling, and error feedback.
 - [x] Allow players to finish with typos, correct individual characters without shifting the remaining passage, and reject duplicate room nicknames.
-- [x] Add lobby racer-avatar selection and host-controlled storybook, difficulty, and game-mode settings.
+- [x] Add Sanrio racer selection; randomize the shared story each round and let the host select difficulty and game mode.
 - [x] Add optional browser-generated typing, typo, finish, and very soft music-box ambience.
 - [x] Add Sweet Streak milestones, lobby/results sticker emotes, and finish confetti.
 - [x] Add per-player WPM sparkline charts to race results.
-- [x] Add long public-domain/traditional storybook passages and host-selected Easy / Medium / Hard lengths.
-- [x] Add Classic Sprint, 30/60-second Time Attack, one-typo Sudden Death, Accuracy Duel, and Word Tug-of-War modes with synchronized scoring.
+- [x] Add long public-domain/traditional storybook passages, randomized per round, and host-selected Easy / Medium / Hard lengths.
+- [x] Add Classic Sprint, 30/60-second Time Attack, three-mistake Sudden Death, Accuracy Duel, and Word Tug-of-War modes with synchronized scoring.
 - [x] Show an animated mini story after a Time Attack player finishes early.
 - [ ] Add or complete automated tests for state transitions and essential room interactions.
 

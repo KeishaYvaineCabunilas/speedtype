@@ -4,10 +4,10 @@ A real-time 1v1 typing race built with Next.js App Router, TypeScript, Tailwind 
 
 ## Game features
 
-- Choose Pompompurin, Muffin, Scone, or a pudding-cup racer in the lobby.
-- The host independently picks a storybook, difficulty, and game mode.
+- Choose from eight Sanrio racers in the lobby: Hello Kitty, My Melody, Kuromi, Cinnamoroll, Pompompurin, Pochacco, Keroppi, and Badtz-Maru.
+- The story is randomized each round; the host picks the difficulty and game mode.
 - Story passages target 35 / 60 / 90 words for Easy / Medium / Hard. The selection includes original retellings of traditional and public-domain tales, not modern film adaptations.
-- Modes include Classic Sprint, 30- and 60-second Time Attack, one-typo Sudden Death, Accuracy Duel, and Word Tug-of-War.
+- Modes include Classic Sprint, 30- and 60-second Time Attack, three-mistake Sudden Death, Accuracy Duel, and Word Tug-of-War.
 - In Time Attack, a player who reaches the end early sees a tiny animated story while their pal finishes the round.
 - Correct typos in place by tapping a passage character or using the arrow keys.
 - Track a Sweet Streak, optional synthesized sound effects and a very soft music-box ambience, and friendly preset emotes.

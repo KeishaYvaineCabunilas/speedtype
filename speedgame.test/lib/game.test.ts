@@ -10,6 +10,7 @@ import {
   getRaceDuration,
   getTugWinner,
   hasNicknameConflict,
+  isSuddenDeathEliminated,
   isPassageComplete,
   getStreakMilestone,
   normalizeNickname,
@@ -17,6 +18,8 @@ import {
   normalizeRoomCode,
   parseRaceMessage,
   RACE_MODES,
+  PLAYER_AVATARS,
+  SUDDEN_DEATH_MISTAKE_LIMIT,
   type PlayerPresence,
   ROOM_CODE_PATTERN,
   STORYBOOKS,
@@ -87,12 +90,28 @@ describe("fairy-tale passages", () => {
     expect(STORYBOOKS.some((story) => story.id === "little-mermaid")).toBe(true);
   });
 
-  it("chooses a fresh public-domain story for a random mix and supports all selected modes", () => {
+  it("provides random story passages and supports all game modes", () => {
     expect(getPassage("random", "medium").split(/\s+/)).toHaveLength(60);
     expect(RACE_MODES.map((mode) => mode.id)).toHaveLength(6);
     expect(getRaceDuration("time-attack-30")).toBe(30_000);
     expect(getRaceDuration("time-attack-60")).toBe(60_000);
     expect(getRaceDuration("classic-sprint")).toBeNull();
+  });
+
+  it("offers Sanrio racers and allows three mistakes in Sudden Death", () => {
+    expect(PLAYER_AVATARS.map((avatar) => avatar.name)).toEqual([
+      "Hello Kitty",
+      "My Melody",
+      "Kuromi",
+      "Cinnamoroll",
+      "Pompompurin",
+      "Pochacco",
+      "Keroppi",
+      "Badtz-Maru",
+    ]);
+    expect(SUDDEN_DEATH_MISTAKE_LIMIT).toBe(3);
+    expect(isSuddenDeathEliminated(2)).toBe(false);
+    expect(isSuddenDeathEliminated(3)).toBe(true);
   });
 
   it("provides a 90-word hard passage for every selectable storybook", () => {

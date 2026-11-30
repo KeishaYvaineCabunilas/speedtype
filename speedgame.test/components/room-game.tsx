@@ -25,6 +25,7 @@ import {
   getStreakMilestone,
   getTugWinner,
   hasNicknameConflict,
+  isSuddenDeathEliminated,
   isPassageComplete,
   LOBBY_EMOTES,
   makeRoomCode,
@@ -36,7 +37,7 @@ import {
   PLAYER_AVATARS,
   RACE_MODES,
   ROOM_CODE_PATTERN,
-  STORYBOOKS,
+  SUDDEN_DEATH_MISTAKE_LIMIT,
   setTypedCharacterAt,
   toSparklinePoints,
   type Difficulty,
@@ -88,6 +89,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const [lofiMusic, setLofiMusic] = useState(false);
   const [streak, setStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
+  const [suddenDeathMistakes, setSuddenDeathMistakes] = useState(0);
   const [wpmHistory, setWpmHistory] = useState<Record<string, number[]>>({});
   const [activeEmote, setActiveEmote] = useState<{ senderId: string; text: string } | null>(null);
   const [celebrating, setCelebrating] = useState(false);
@@ -108,6 +110,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const finishedRef = useRef(false);
   const sprintEndedRef = useRef(false);
   const tugEndedRef = useRef(false);
+  const suddenDeathMistakesRef = useRef(0);
   const typedCharactersRef = useRef<string[]>([]);
   const playersRef = useRef(players);
   const phaseRef = useRef(phase);
@@ -299,9 +302,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       const hasOpponent = current.some((player) => player.participantId !== participantId);
       setPlayers(current);
       const hostPlayer = current.find((player) => player.host);
-      if (hostPlayer && STORYBOOKS.some((story) => story.id === hostPlayer.storybook)) {
-        setStorybook(hostPlayer.storybook);
-      }
+      if (hostPlayer) setStorybook("random");
       if (hostPlayer && (hostPlayer.difficulty === "easy" || hostPlayer.difficulty === "medium" || hostPlayer.difficulty === "hard")) {
         setDifficulty(hostPlayer.difficulty);
       }
@@ -351,14 +352,16 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         lastGraphSampleAtRef.current = {};
         streakRef.current = 0;
         bestStreakRef.current = 0;
+        suddenDeathMistakesRef.current = 0;
         setStreak(0);
         setBestStreak(0);
+        setSuddenDeathMistakes(0);
         finishedRef.current = false;
         sprintEndedRef.current = false;
         tugEndedRef.current = false;
         setPhase("countdown");
         setRaceMode(message.raceMode);
-        setStorybook(message.storybook);
+        setStorybook("random");
         setDifficulty(message.difficulty);
         setNotice("");
       } else if (message.type === "progress" && message.roundId === roundIdRef.current) {
@@ -598,8 +601,10 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       lastGraphSampleAtRef.current = {};
       streakRef.current = 0;
       bestStreakRef.current = 0;
+      suddenDeathMistakesRef.current = 0;
       setStreak(0);
       setBestStreak(0);
+      setSuddenDeathMistakes(0);
       finishedRef.current = false;
       sprintEndedRef.current = false;
       tugEndedRef.current = false;
@@ -882,6 +887,10 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       playSound("click");
     } else {
       playSound("typo");
+      if (raceMode === "sudden-death") {
+        suddenDeathMistakesRef.current += 1;
+        setSuddenDeathMistakes(suddenDeathMistakesRef.current);
+      }
     }
     const next = setTypedCharacterAt(
       typedCharactersRef.current,
@@ -892,7 +901,11 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     setTypedCharacters(next);
     cursorIndexRef.current += 1;
     setCursorIndex(cursorIndexRef.current);
-    if (!correct && raceMode === "sudden-death") {
+    if (
+      !correct &&
+      raceMode === "sudden-death" &&
+      isSuddenDeathEliminated(suddenDeathMistakesRef.current)
+    ) {
       finishedRef.current = true;
       const finishedAt = Date.now();
       const finalMetrics = calculateSlotMetrics(
@@ -1175,24 +1188,6 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 </div>
               </div>
               {isHost && (
-                <label className="mx-auto mt-5 block max-w-sm text-center text-sm font-black">
-                  Storybook / topic
-                  <select
-                    className="mt-2 block w-full rounded-xl border-2 border-caramel/25 bg-white px-3 py-2 font-bold"
-                    onChange={(event) => {
-                      const nextStorybook = event.target.value as StorybookId;
-                      setStorybook(nextStorybook);
-                      void trackPresence(isReady, nextStorybook, avatar);
-                    }}
-                    value={storybook}
-                  >
-                    {STORYBOOKS.map((story) => (
-                      <option key={story.id} value={story.id}>{story.label}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {isHost && (
                 <label className="mx-auto mt-4 block max-w-sm text-center text-sm font-black">
                   Difficulty
                   <select
@@ -1299,7 +1294,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 onClick={() => canType && textareaRef.current?.focus()}
               >
                 <p className="mb-3 text-xs font-black uppercase tracking-[0.12em] text-caramel/50">
-                  {STORYBOOKS.find((story) => story.id === storybook)?.label} · {DIFFICULTIES[difficulty].label}
+                  Random story · {DIFFICULTIES[difficulty].label}
                   <span className="normal-case tracking-normal"> · Tap a character or use arrows to edit</span>
                 </p>
                 <div aria-hidden="true" className="relative z-[1] whitespace-pre-wrap break-words font-mono text-base font-medium leading-[2] sm:text-lg">
@@ -1365,7 +1360,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                           ? "Time’s up! Waiting for your pal’s final score…"
                           : "All done! Cheer on your pal until the timer ends."
                         : raceMode === "sudden-death"
-                          ? "One typo! Your pal wins this round."
+                          ? `${suddenDeathMistakes} mistakes! Your pal wins this round.`
                           : `You finished! ${finishes[opponent?.participantId || ""] ? "Both pups made it!" : "Waiting for your pal…"}`}
                     </p>
                     {raceDuration !== null && <FairyTaleWaitScene />}
@@ -1373,9 +1368,16 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 )}
               </section>
 
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-4">
+              <div className={`grid grid-cols-2 gap-2 sm:gap-4 ${raceMode === "sudden-death" ? "sm:grid-cols-6" : "sm:grid-cols-5"}`}>
                 <StatPill label="WPM" value={String(myMetrics.wpm)} icon="⚡" />
                 <StatPill label="Accuracy" value={`${myMetrics.accuracy}%`} icon="🎯" />
+                {raceMode === "sudden-death" && (
+                  <StatPill
+                    label="Mistakes"
+                    value={`${suddenDeathMistakes}/${SUDDEN_DEATH_MISTAKE_LIMIT}`}
+                    icon="❌"
+                  />
+                )}
                 <StatPill label="Correct words" value={String(myMetrics.correctWords)} icon="📖" />
                 <StatPill
                   label={raceDuration !== null ? "Time left" : "Time"}
@@ -1627,7 +1629,7 @@ function ResultsModal({
                     </p>
                   )}
                   {raceMode === "sudden-death" && result.participantId !== matchWinnerId && (
-                    <p className="text-xs font-black text-rose-700">Eliminated · first typo</p>
+                    <p className="text-xs font-black text-rose-700">Eliminated · third mistake</p>
                   )}
                   <WpmSparkline
                     values={wpmHistory[result.participantId] || [result.metrics.wpm]}

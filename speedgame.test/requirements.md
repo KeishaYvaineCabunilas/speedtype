@@ -20,13 +20,13 @@ Build a polished, responsive 1v1 typing-race web game with Next.js App Router an
 - Handle a player leaving or disconnecting before the race with a clear status and recoverable lobby state.
 
 ### Race
-- Render one shared story passage from a selected storybook for both players.
+- Randomly select one shared story passage for both players at the start of each round; players do not choose a story or topic.
 - Highlight each character as correct, incorrect, or the active cursor position.
 - Accept typing locally without waiting for the network. Prevent paste, cut, drag/drop, and other insertion shortcuts into the race input.
 - Display live WPM, accuracy, elapsed time, and opponent progress.
 - Show two animated progress tracks with pudding-pup avatars that move according to each player's typing progress.
 - Throttle progress broadcasts to approximately one update every 200 ms; do not throttle local input or visible local stats.
-- Support Classic Sprint, 30/60-second Time Attack, one-typo Sudden Death, Accuracy Duel, and Word Tug-of-War modes.
+- Support Classic Sprint, 30/60-second Time Attack, three-mistake Sudden Death, Accuracy Duel, and Word Tug-of-War modes.
 - End each mode with a defined outcome if players tie or a player disconnects.
 
 ### Results and replay
@@ -36,12 +36,12 @@ Build a polished, responsive 1v1 typing-race web game with Next.js App Router an
 - Make ties and abandoned/disconnected races understandable rather than presenting a misleading winner.
 
 ### Race customization and friendly interactions
-- Let each player choose Pompompurin, Muffin, Scone, or a pudding-cup avatar in the lobby; keep each selection visible on the race track.
-- Let the host choose a storybook topic, difficulty, and game mode independently; synchronize the settings and shared passage.
+- Let each player choose a Sanrio character racer (Hello Kitty, My Melody, Kuromi, Cinnamoroll, Pompompurin, Pochacco, Keroppi, or Badtz-Maru) in the lobby; keep each selection visible on the race track.
+- Randomize the story/topic each round and synchronize the shared passage. The host chooses only difficulty and game mode.
 - Offer easy / medium / hard passages of 35 / 60 / 90 words. Easy simplifies selected vocabulary and removes capitalization and punctuation; hard uses more challenging vocabulary while preserving story formatting.
 - Include public-domain/traditional fairy-tale retellings and original story snippets; do not reproduce modern film adaptations.
 - In Time Attack, use one long passage for the selected duration and score completed correct words, then WPM and accuracy.
-- In Sudden Death, eliminate a player immediately on their first incorrect character.
+- In Sudden Death, eliminate a player on their third incorrect character.
 - In Accuracy Duel, rank final results by WPM multiplied by accuracy.
 - In Word Tug-of-War, each fully correct word pulls a shared pudding marker; five net words wins, otherwise compare final correct-word totals.
 - When a player finishes early in Time Attack, lock their typing and show a small animated fairy-tale scene while the other player continues until time-up.
@@ -75,7 +75,7 @@ Build a polished, responsive 1v1 typing-race web game with Next.js App Router an
 - Progress updates are rate-limited to about 200 ms, while local typing remains responsive.
 - Paste-like insertion is blocked in the race input.
 - Results show consistent outcome and metrics, and **Play Again** resets the room for another round.
-- The host's storybook, difficulty, and game mode are synchronized to both players.
+- Each round's randomly selected story, the host's difficulty, and game mode are synchronized to both players.
 - Timed modes stop at the shared deadline and compare correct completed words, then WPM and accuracy.
 - Core flows are usable at mobile and desktop viewport sizes.
 - The production build passes and the app can be configured for Vercel using documented environment variables.

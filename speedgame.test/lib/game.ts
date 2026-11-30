@@ -20,6 +20,12 @@ export const STORYBOOKS = [
 
 export type StorybookId = (typeof STORYBOOKS)[number]["id"];
 export type Difficulty = "easy" | "medium" | "hard";
+export const SUDDEN_DEATH_MISTAKE_LIMIT = 3;
+
+export function isSuddenDeathEliminated(mistakes: number): boolean {
+  return mistakes >= SUDDEN_DEATH_MISTAKE_LIMIT;
+}
+
 export type RaceMode =
   | "classic-sprint"
   | "time-attack-30"
@@ -32,7 +38,7 @@ export const RACE_MODES: ReadonlyArray<{ id: RaceMode; label: string; descriptio
   { id: "classic-sprint", label: "Classic Sprint", description: "First to finish the story wins." },
   { id: "time-attack-30", label: "Time Attack · 30s", description: "Type as many correct words as you can." },
   { id: "time-attack-60", label: "Time Attack · 60s", description: "Type as many correct words as you can." },
-  { id: "sudden-death", label: "Sudden Death", description: "One typo eliminates you." },
+  { id: "sudden-death", label: "Sudden Death", description: "Three mistakes eliminate you." },
   { id: "accuracy-duel", label: "Accuracy Duel", description: "WPM multiplied by accuracy decides the winner." },
   { id: "tug-of-war", label: "Word Tug-of-War", description: "Correct words pull the pudding toward your side." },
 ];
@@ -106,10 +112,14 @@ function replacePassageWords(
 }
 
 export const PLAYER_AVATARS = [
+  { id: "hello-kitty", name: "Hello Kitty", emoji: "🎀" },
+  { id: "my-melody", name: "My Melody", emoji: "🐰" },
+  { id: "kuromi", name: "Kuromi", emoji: "😈" },
+  { id: "cinnamoroll", name: "Cinnamoroll", emoji: "☁️" },
   { id: "pompompurin", name: "Pompompurin", emoji: "🐶" },
-  { id: "muffin", name: "Muffin", emoji: "🐹" },
-  { id: "scone", name: "Scone", emoji: "🐭" },
-  { id: "pudding", name: "Pudding Cup", emoji: "🍮" },
+  { id: "pochacco", name: "Pochacco", emoji: "🐾" },
+  { id: "keroppi", name: "Keroppi", emoji: "🐸" },
+  { id: "badtz-maru", name: "Badtz-Maru", emoji: "🐧" },
 ] as const;
 
 export type PlayerAvatarId = (typeof PLAYER_AVATARS)[number]["id"];

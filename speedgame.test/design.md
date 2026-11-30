@@ -31,7 +31,7 @@ A cozy, playful head-to-head typing game themed around a pudding pup in a beret.
 - `LiveStats` — WPM, accuracy, and elapsed time.
 - `RaceResults` — accessible modal with winner/tie state, final metrics, and replay action.
 - `RoomFooter` — leave-room action and connection status.
-- `AvatarPicker` — each player selects a racer; the host independently selects storybook, difficulty, and game mode.
+- `AvatarPicker` — each player selects a Sanrio racer; the host independently selects difficulty and game mode.
 - `EmoteBar`, `WpmSparkline`, and `CelebrationConfetti` — bounded preset interactions and lightweight CSS/SVG visuals.
 
 ## State and realtime model
@@ -39,7 +39,7 @@ A cozy, playful head-to-head typing game themed around a pudding pup in a beret.
 Use the Supabase browser client with Supabase Realtime Presence and Broadcast. Each browser instance gets a random participant ID stored for the lifetime of the room session; nickname is presentation-only.
 
 ### Presence
-Track participant ID, nickname, ready state, avatar, host status, and the host's selected storybook, difficulty, and race mode. Limit a room to two active participants and reject nicknames that collide after case-folding and whitespace normalization. A departed participant releases their slot after Presence reports departure; show a reconnect/waiting state rather than leaving a phantom player indefinitely.
+Track participant ID, nickname, ready state, avatar, host status, the randomized storybook, difficulty, and race mode. Limit a room to two active participants and reject nicknames that collide after case-folding and whitespace normalization. A departed participant releases their slot after Presence reports departure; show a reconnect/waiting state rather than leaving a phantom player indefinitely.
 
 ### Broadcast event envelope
 Every event includes a protocol version, room code, round ID, sender participant ID, and event type. Validate shape and room/round identity before applying an event. Avoid sending typed text or keystrokes; progress consists of derived metrics.
@@ -68,10 +68,10 @@ Broadcast is low-latency but not durable or authoritative. Design for honest cas
 - Completing every character position ends the race even when some characters are incorrect; errors affect accuracy rather than blocking the finish.
 - Keep each typed character in its passage position so players can move the cursor and correct an earlier typo without shifting or retyping the remaining passage.
 - Nicknames are unique within a room, compared case-insensitively after trimming and collapsing whitespace.
-- Players pick a racer avatar before readying up. The host independently chooses storybook, difficulty, and game mode. Story content is an original retelling based on traditional/public-domain sources, not a modern film adaptation.
+- Players pick a Sanrio racer before readying up. The host independently chooses difficulty and game mode; a story is selected randomly for each round and synchronized to both players. Story content is an original retelling based on traditional/public-domain sources, not a modern film adaptation.
 - Easy, medium, and hard passages target 35, 60, and 90 words. Easy simplifies selected vocabulary, removes punctuation, and lowercases text; medium uses the original passage; hard substitutes more challenging vocabulary and retains capitalization and punctuation.
 - Classic Sprint ranks by completion time, then accuracy. Time Attack (30/60 seconds) scores completed correct words, then WPM, then accuracy; early finishers lock input and can watch a small animated story while waiting.
-- Sudden Death ends immediately on one typo. Accuracy Duel ranks by WPM multiplied by accuracy. Word Tug-of-War moves a shared marker by completed correct words and ends at a five-word lead, or compares totals after both complete the passage.
+- Sudden Death ends on the third incorrect character. Accuracy Duel ranks by WPM multiplied by accuracy. Word Tug-of-War moves a shared marker by completed correct words and ends at a five-word lead, or compares totals after both complete the passage.
 - Sweet Streak counts consecutive correct character entries, resets on an incorrect entry, and adds avatar sparkles at 15, 30, and 50.
 - Results show a compact SVG WPM history for each player. Sample progress locally and from throttled broadcast messages.
 - Sound effects and the very soft, synthesized music-box ambience are separate, opt-in browser controls; do not play audio before an explicit user gesture.
