@@ -5,9 +5,10 @@ A real-time 1v1 typing race built with Next.js App Router, TypeScript, Tailwind 
 ## Game features
 
 - Choose Pompompurin, Muffin, Scone, or a pudding-cup racer in the lobby.
-- The host picks Cozy Quotes, Bakery Recipes, or Fairy Tales for the shared race.
-- The host chooses between First to finish and a 60-second sprint. Timed sprints score correct characters first, then fewer errors.
-- In a timed sprint, a player who finishes early sees a tiny animated story while their pal finishes the round.
+- The host independently picks a storybook, difficulty, and game mode.
+- Story passages target 35 / 60 / 90 words for Easy / Medium / Hard. The selection includes original retellings of traditional and public-domain tales, not modern film adaptations.
+- Modes include Classic Sprint, 30- and 60-second Time Attack, one-typo Sudden Death, Accuracy Duel, and Word Tug-of-War.
+- In Time Attack, a player who reaches the end early sees a tiny animated story while their pal finishes the round.
 - Correct typos in place by tapping a passage character or using the arrow keys.
 - Track a Sweet Streak, optional synthesized sound effects and a very soft music-box ambience, and friendly preset emotes.
 - Finish with a celebratory bounce and confetti; review each player's WPM sparkline after the race.

@@ -17,11 +17,13 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { PupMark } from "@/components/home-screen";
 import {
   calculateSlotMetrics,
+  compareRaceScores,
   clearTypedCharacterAt,
-  compareSprintScores,
   getAvatar,
   getPassage,
+  getRaceDuration,
   getStreakMilestone,
+  getTugWinner,
   hasNicknameConflict,
   isPassageComplete,
   LOBBY_EMOTES,
@@ -30,18 +32,21 @@ import {
   normalizeRoomCode,
   nextStreak,
   parseRaceMessage,
-  PASSAGE_CATEGORIES,
+  DIFFICULTIES,
   PLAYER_AVATARS,
+  RACE_MODES,
   ROOM_CODE_PATTERN,
+  STORYBOOKS,
   setTypedCharacterAt,
   toSparklinePoints,
-  type PassageCategory,
+  type Difficulty,
   type PlayerAvatarId,
   type PlayerPresence,
   type RaceFinish,
   type RaceMessage,
   type RaceMetrics,
   type RaceMode,
+  type StorybookId,
   type RoomPhase,
 } from "@/lib/game";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -59,8 +64,9 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const supabase = useMemo(() => getSupabaseClient(), []);
   const [nickname, setNickname] = useState("PuddingPal");
   const [avatar, setAvatar] = useState<PlayerAvatarId>("pompompurin");
-  const [category, setCategory] = useState<PassageCategory>("quotes");
-  const [raceMode, setRaceMode] = useState<RaceMode>("finish-first");
+  const [storybook, setStorybook] = useState<StorybookId>("random");
+  const [difficulty, setDifficulty] = useState<Difficulty>("easy");
+  const [raceMode, setRaceMode] = useState<RaceMode>("classic-sprint");
   const [participantId, setParticipantId] = useState("");
   const [isHost, setIsHost] = useState(false);
   const [players, setPlayers] = useState<PlayerPresence[]>([]);
@@ -76,6 +82,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const [progress, setProgress] = useState<Record<string, PlayerProgress>>({});
   const [finishes, setFinishes] = useState<Record<string, RaceFinish>>({});
   const [sprintEnds, setSprintEnds] = useState<Record<string, true>>({});
+  const [matchWinnerId, setMatchWinnerId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [soundEffects, setSoundEffects] = useState(false);
   const [lofiMusic, setLofiMusic] = useState(false);
@@ -94,12 +101,13 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const audioContextRef = useRef<AudioContext | null>(null);
   const ambientNodesRef = useRef<OscillatorNode[]>([]);
   const ambientTimerRef = useRef<number | null>(null);
-  const playerSettingsRef = useRef({ avatar, category, raceMode });
+  const playerSettingsRef = useRef({ avatar, storybook, difficulty, raceMode });
   const soundEffectsRef = useRef(soundEffects);
   const lastBroadcastAt = useRef(0);
   const countdownScheduled = useRef(false);
   const finishedRef = useRef(false);
   const sprintEndedRef = useRef(false);
+  const tugEndedRef = useRef(false);
   const typedCharactersRef = useRef<string[]>([]);
   const playersRef = useRef(players);
   const phaseRef = useRef(phase);
@@ -111,8 +119,8 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   }, []);
 
   useEffect(() => {
-    playerSettingsRef.current = { avatar, category, raceMode };
-  }, [avatar, category, raceMode]);
+    playerSettingsRef.current = { avatar, storybook, difficulty, raceMode };
+  }, [avatar, storybook, difficulty, raceMode]);
 
   useEffect(() => {
     soundEffectsRef.current = soundEffects;
@@ -137,8 +145,9 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const trackPresence = useCallback(
     async (
       ready: boolean,
-      selectedCategory = playerSettingsRef.current.category,
+      selectedStorybook = playerSettingsRef.current.storybook,
       selectedAvatar = playerSettingsRef.current.avatar,
+      selectedDifficulty = playerSettingsRef.current.difficulty,
       selectedRaceMode = playerSettingsRef.current.raceMode,
     ) => {
       const channel = channelRef.current;
@@ -149,7 +158,8 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         ready,
         host: isHost,
         avatar: selectedAvatar,
-        category: selectedCategory,
+        storybook: selectedStorybook,
+        difficulty: selectedDifficulty,
         raceMode: selectedRaceMode,
       });
       if (status !== "ok") setNotice("Your ready status could not be updated. Please try again.");
@@ -289,10 +299,13 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       const hasOpponent = current.some((player) => player.participantId !== participantId);
       setPlayers(current);
       const hostPlayer = current.find((player) => player.host);
-      if (hostPlayer && hostPlayer.category in PASSAGE_CATEGORIES) {
-        setCategory(hostPlayer.category);
+      if (hostPlayer && STORYBOOKS.some((story) => story.id === hostPlayer.storybook)) {
+        setStorybook(hostPlayer.storybook);
       }
-      if (hostPlayer && (hostPlayer.raceMode === "finish-first" || hostPlayer.raceMode === "timed-sprint")) {
+      if (hostPlayer && (hostPlayer.difficulty === "easy" || hostPlayer.difficulty === "medium" || hostPlayer.difficulty === "hard")) {
+        setDifficulty(hostPlayer.difficulty);
+      }
+      if (hostPlayer && RACE_MODES.some((mode) => mode.id === hostPlayer.raceMode)) {
         setRaceMode(hostPlayer.raceMode);
       }
 
@@ -333,6 +346,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         setProgress({});
         setFinishes({});
         setSprintEnds({});
+        setMatchWinnerId(null);
         setWpmHistory({});
         lastGraphSampleAtRef.current = {};
         streakRef.current = 0;
@@ -341,8 +355,11 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         setBestStreak(0);
         finishedRef.current = false;
         sprintEndedRef.current = false;
+        tugEndedRef.current = false;
         setPhase("countdown");
         setRaceMode(message.raceMode);
+        setStorybook(message.storybook);
+        setDifficulty(message.difficulty);
         setNotice("");
       } else if (message.type === "progress" && message.roundId === roundIdRef.current) {
         recordWpmSample(message.senderId, message.metrics.wpm);
@@ -382,6 +399,40 @@ export function RoomGame({ code: rawCode }: { code: string }) {
           ...current,
           [message.senderId]: { ...message.metrics, updatedAt: Date.now() },
         }));
+      } else if (message.type === "eliminate" && message.roundId === roundIdRef.current) {
+        const winnerId = participantId;
+        setMatchWinnerId(winnerId);
+        setFinishes((current) => ({
+          ...current,
+          [message.senderId]: {
+            participantId: message.senderId,
+            metrics: message.metrics,
+            finishedAt: message.finishedAt,
+          },
+          [winnerId]: {
+            participantId: winnerId,
+            metrics: message.winnerMetrics,
+            finishedAt: message.finishedAt,
+          },
+        }));
+        finishedRef.current = true;
+        setPhase("results");
+      } else if (message.type === "tug-win" && message.roundId === roundIdRef.current) {
+        setMatchWinnerId(message.winnerId);
+        setFinishes({
+          [participantId]: {
+            participantId,
+            metrics: message.opponentMetrics,
+            finishedAt: message.finishedAt,
+          },
+          [message.senderId]: {
+            participantId: message.senderId,
+            metrics: message.metrics,
+            finishedAt: message.finishedAt,
+          },
+        });
+        finishedRef.current = true;
+        setPhase("results");
       } else if (message.type === "replay") {
         roundIdRef.current = message.roundId;
         countdownScheduled.current = false;
@@ -396,11 +447,13 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         setProgress({});
         setFinishes({});
         setSprintEnds({});
+        setMatchWinnerId(null);
         setWpmHistory({});
         lastGraphSampleAtRef.current = {};
         setActiveEmote(null);
         finishedRef.current = false;
         sprintEndedRef.current = false;
+        tugEndedRef.current = false;
         setCountdownAt(0);
         setRoundId(message.roundId);
         setNotice("New round! Both players can ready up when they are set.");
@@ -443,7 +496,8 @@ export function RoomGame({ code: rawCode }: { code: string }) {
           ready: false,
           host: isHost,
           avatar: playerSettingsRef.current.avatar,
-          category: playerSettingsRef.current.category,
+          storybook: playerSettingsRef.current.storybook,
+          difficulty: playerSettingsRef.current.difficulty,
           raceMode: playerSettingsRef.current.raceMode,
         });
         if (trackStatus !== "ok") {
@@ -496,6 +550,8 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     return () => window.clearInterval(timer);
   }, [countdownAt, phase]);
 
+  const raceDuration = getRaceDuration(raceMode);
+
   useEffect(() => {
     if (phase !== "racing") return;
     const timer = window.setInterval(() => setClockNow(Date.now()), 100);
@@ -523,7 +579,8 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       }
 
       const nextRoundId = crypto.randomUUID();
-      const nextPassage = getPassage(playerSettingsRef.current.category);
+      const { storybook: nextStorybook, difficulty: nextDifficulty, raceMode: nextRaceMode } = playerSettingsRef.current;
+      const nextPassage = getPassage(nextStorybook, nextDifficulty);
       const startAt = Date.now() + 3000;
       roundIdRef.current = nextRoundId;
       setRoundId(nextRoundId);
@@ -536,6 +593,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       setProgress({});
       setFinishes({});
       setSprintEnds({});
+      setMatchWinnerId(null);
       setWpmHistory({});
       lastGraphSampleAtRef.current = {};
       streakRef.current = 0;
@@ -544,6 +602,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       setBestStreak(0);
       finishedRef.current = false;
       sprintEndedRef.current = false;
+      tugEndedRef.current = false;
       setPhase("countdown");
       setNotice("");
       send({
@@ -554,7 +613,9 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         type: "countdown",
         passage: nextPassage,
         startAt,
-        raceMode: playerSettingsRef.current.raceMode,
+        raceMode: nextRaceMode,
+        storybook: nextStorybook,
+        difficulty: nextDifficulty,
       });
     }, 350);
 
@@ -571,17 +632,17 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       calculateSlotMetrics(
         typedCharactersRef.current,
         passage,
-        Math.max(0, clockNow - countdownAt),
+        Math.min(raceDuration ?? Number.POSITIVE_INFINITY, Math.max(0, clockNow - countdownAt)),
         streakRef.current,
       ).wpm,
     );
-  }, [clockNow, countdownAt, participantId, passage, phase, recordWpmSample]);
+  }, [clockNow, countdownAt, participantId, passage, phase, raceDuration, recordWpmSample]);
 
   const rawElapsedMs = phase === "racing" || phase === "results"
     ? Math.max(0, clockNow - countdownAt)
     : 0;
-  const elapsedMs = raceMode === "timed-sprint"
-    ? Math.min(60_000, rawElapsedMs)
+  const elapsedMs = raceDuration !== null
+    ? Math.min(raceDuration, rawElapsedMs)
     : rawElapsedMs;
   const myMetrics = useMemo(
     () => finishes[participantId]?.metrics ??
@@ -592,10 +653,11 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   useEffect(() => {
     if (phase !== "racing" || !passage || !participantId) return;
     const now = Date.now();
+    const elapsedNow = Math.max(0, now - countdownAt);
     const metrics = calculateSlotMetrics(
       typedCharactersRef.current,
       passage,
-      Math.max(0, now - countdownAt),
+      Math.min(raceDuration ?? Number.POSITIVE_INFINITY, elapsedNow),
       streakRef.current,
     );
     const completed = isPassageComplete(typedCharactersRef.current, passage);
@@ -641,26 +703,26 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       });
     }, wait);
     return () => window.clearTimeout(timer);
-  }, [code, countdownAt, participantId, passage, phase, playSound, recordWpmSample, roundId, send, typedCharacters]);
+  }, [code, countdownAt, participantId, passage, phase, playSound, raceDuration, recordWpmSample, roundId, send, typedCharacters]);
 
   useEffect(() => {
     if (
       phase !== "racing" ||
-      raceMode !== "timed-sprint" ||
+      raceDuration === null ||
       !countdownAt ||
       sprintEndedRef.current ||
-      clockNow < countdownAt + 60_000
+      clockNow < countdownAt + raceDuration
     ) {
       return;
     }
 
     sprintEndedRef.current = true;
     finishedRef.current = true;
-    const finishedAt = countdownAt + 60_000;
+    const finishedAt = countdownAt + raceDuration;
     const deadlineMetrics = calculateSlotMetrics(
       typedCharactersRef.current,
       passage,
-      60_000,
+      raceDuration,
       streakRef.current,
     );
     const finalMetrics = finishes[participantId]?.metrics ?? deadlineMetrics;
@@ -691,6 +753,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     passage,
     phase,
     raceMode,
+    raceDuration,
     recordWpmSample,
     roundId,
     send,
@@ -698,12 +761,12 @@ export function RoomGame({ code: rawCode }: { code: string }) {
 
   useEffect(() => {
     if (phase !== "racing") return;
-    const roundIsComplete = raceMode === "timed-sprint"
+    const roundIsComplete = raceDuration !== null
       ? Object.keys(sprintEnds).length === 2
       : Object.keys(finishes).length === 2;
     if (!roundIsComplete) return;
     setPhase("results");
-  }, [finishes, phase, raceMode, sprintEnds]);
+  }, [finishes, phase, raceDuration, sprintEnds]);
 
   const ownPlayer = players.find((player) => player.participantId === participantId);
   const opponent = players.find((player) => player.participantId !== participantId);
@@ -712,14 +775,89 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     : 3;
   const opponentProgress = opponent ? progress[opponent.participantId] : undefined;
   const localProgress: PlayerProgress = { ...myMetrics, updatedAt: Date.now() };
+  const passageWordCount = passage.trim() ? passage.trim().split(/\s+/).length : 0;
+  const localWordProgress = passageWordCount > 0
+    ? myMetrics.correctWords / passageWordCount
+    : 0;
+  const opponentWordProgress = passageWordCount > 0
+    ? (opponentProgress?.correctWords || 0) / passageWordCount
+    : 0;
+  const tugDifference = myMetrics.correctWords - (opponentProgress?.correctWords || 0);
+
+  useEffect(() => {
+    if (phase !== "racing" || raceMode !== "tug-of-war" || tugEndedRef.current) return;
+    const winnerId = getTugWinner(tugDifference, participantId, opponent?.participantId);
+    if (!winnerId) return;
+
+    tugEndedRef.current = true;
+    finishedRef.current = true;
+    setMatchWinnerId(winnerId);
+    const finishedAt = Date.now();
+    setFinishes({
+      [participantId]: {
+        participantId,
+        metrics: myMetrics,
+        finishedAt,
+      },
+      ...(opponent?.participantId
+        ? {
+            [opponent.participantId]: {
+              participantId: opponent.participantId,
+              metrics: opponentProgress || calculateSlotMetrics([], passage, 1),
+              finishedAt,
+            },
+          }
+        : {}),
+    });
+    setPhase("results");
+    send({
+      version: 1,
+      roomCode: code,
+      roundId,
+      senderId: participantId,
+      type: "tug-win",
+      winnerId,
+      metrics: myMetrics,
+      opponentMetrics: opponentProgress || calculateSlotMetrics([], passage, 1),
+      finishedAt,
+    });
+  }, [
+    code,
+    myMetrics,
+    opponent?.participantId,
+    opponentProgress,
+    participantId,
+    passage,
+    phase,
+    raceMode,
+    roundId,
+    send,
+    tugDifference,
+  ]);
+
   const finishResults = Object.values(finishes);
-  const winner = raceMode === "timed-sprint"
-    ? [...finishResults].sort((a, b) => compareSprintScores(b.metrics, a.metrics))[0]
-    : [...finishResults].sort((a, b) => a.finishedAt - b.finishedAt)[0];
+  const winner = matchWinnerId
+    ? finishes[matchWinnerId]
+    : finishResults.length === 2
+      ? compareRaceScores(
+          raceMode,
+          finishResults[0].metrics,
+          finishResults[1].metrics,
+          finishResults[0].finishedAt,
+          finishResults[1].finishedAt,
+        ) >= 0
+        ? finishResults[0]
+        : finishResults[1]
+      : undefined;
   const tied = finishResults.length === 2 && (
-    raceMode === "timed-sprint"
-      ? compareSprintScores(finishResults[0].metrics, finishResults[1].metrics) === 0
-      : Math.abs(finishResults[0].finishedAt - finishResults[1].finishedAt) < 100
+    matchWinnerId === null &&
+    compareRaceScores(
+      raceMode,
+      finishResults[0].metrics,
+      finishResults[1].metrics,
+      finishResults[0].finishedAt,
+      finishResults[1].finishedAt,
+    ) === 0
   );
 
   async function copyRoomLink() {
@@ -754,6 +892,38 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     setTypedCharacters(next);
     cursorIndexRef.current += 1;
     setCursorIndex(cursorIndexRef.current);
+    if (!correct && raceMode === "sudden-death") {
+      finishedRef.current = true;
+      const finishedAt = Date.now();
+      const finalMetrics = calculateSlotMetrics(
+        next,
+        passage,
+        Math.max(1, finishedAt - countdownAt),
+        streakRef.current,
+      );
+      const winnerId = opponent?.participantId;
+      if (!winnerId) return;
+      setMatchWinnerId(winnerId);
+      setFinishes({
+        [participantId]: { participantId, metrics: finalMetrics, finishedAt },
+        [winnerId]: {
+          participantId: winnerId,
+          metrics: opponentProgress || calculateSlotMetrics([], passage, 1),
+          finishedAt,
+        },
+      });
+      setPhase("results");
+      send({
+        version: 1,
+        roomCode: code,
+        roundId,
+        senderId: participantId,
+        type: "eliminate",
+        metrics: finalMetrics,
+        winnerMetrics: opponentProgress || calculateSlotMetrics([], passage, 1),
+        finishedAt,
+      });
+    }
   }
 
   function clearCharacter(index: number) {
@@ -835,6 +1005,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     setProgress({});
     setFinishes({});
     setSprintEnds({});
+    setMatchWinnerId(null);
     setWpmHistory({});
     lastGraphSampleAtRef.current = {};
     streakRef.current = 0;
@@ -845,6 +1016,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     setActiveEmote(null);
     finishedRef.current = false;
     sprintEndedRef.current = false;
+    tugEndedRef.current = false;
     countdownScheduled.current = false;
     setNotice("New round! Both players can ready up when they are set.");
     send(replayMessage);
@@ -992,7 +1164,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                       key={option.id}
                       onClick={() => {
                         setAvatar(option.id);
-                        void trackPresence(isReady, category, option.id);
+                        void trackPresence(isReady, storybook, option.id, difficulty, raceMode);
                       }}
                       type="button"
                     >
@@ -1004,43 +1176,60 @@ export function RoomGame({ code: rawCode }: { code: string }) {
               </div>
               {isHost && (
                 <label className="mx-auto mt-5 block max-w-sm text-center text-sm font-black">
-                  Choose the passage for both racers
+                  Storybook / topic
                   <select
                     className="mt-2 block w-full rounded-xl border-2 border-caramel/25 bg-white px-3 py-2 font-bold"
                     onChange={(event) => {
-                      const nextCategory = event.target.value as PassageCategory;
-                      setCategory(nextCategory);
-                      void trackPresence(isReady, nextCategory, avatar);
+                      const nextStorybook = event.target.value as StorybookId;
+                      setStorybook(nextStorybook);
+                      void trackPresence(isReady, nextStorybook, avatar);
                     }}
-                    value={category}
+                    value={storybook}
                   >
-                    {Object.entries(PASSAGE_CATEGORIES).map(([key, value]) => (
-                      <option key={key} value={key}>{value.label} · {value.difficulty}</option>
+                    {STORYBOOKS.map((story) => (
+                      <option key={story.id} value={story.id}>{story.label}</option>
                     ))}
                   </select>
                 </label>
               )}
               {isHost && (
                 <label className="mx-auto mt-4 block max-w-sm text-center text-sm font-black">
-                  Choose the race style
+                  Difficulty
+                  <select
+                    className="mt-2 block w-full rounded-xl border-2 border-caramel/25 bg-white px-3 py-2 font-bold"
+                    onChange={(event) => {
+                      const nextDifficulty = event.target.value as Difficulty;
+                      setDifficulty(nextDifficulty);
+                      void trackPresence(isReady, storybook, avatar, nextDifficulty, raceMode);
+                    }}
+                    value={difficulty}
+                  >
+                    {Object.entries(DIFFICULTIES).map(([key, level]) => (
+                      <option key={key} value={key}>{level.label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {isHost && (
+                <label className="mx-auto mt-4 block max-w-sm text-center text-sm font-black">
+                  Game mode
                   <select
                     className="mt-2 block w-full rounded-xl border-2 border-caramel/25 bg-white px-3 py-2 font-bold"
                     onChange={(event) => {
                       const nextMode = event.target.value as RaceMode;
                       setRaceMode(nextMode);
-                      void trackPresence(isReady, category, avatar, nextMode);
+                      void trackPresence(isReady, storybook, avatar, difficulty, nextMode);
                     }}
                     value={raceMode}
                   >
-                    <option value="finish-first">First to finish</option>
-                    <option value="timed-sprint">60-second sprint · most correct characters wins</option>
+                    {RACE_MODES.map((mode) => (
+                      <option key={mode.id} value={mode.id}>{mode.label}</option>
+                    ))}
                   </select>
                 </label>
               )}
-              <p className="mt-2 text-center text-xs font-bold text-caramel/55">
-                {raceMode === "timed-sprint"
-                  ? "At time-up, most correct characters wins; fewer errors breaks a tie."
-                  : "Complete the whole passage first to win."}
+              <p className="mx-auto mt-2 max-w-md text-center text-xs font-bold text-caramel/55">
+                {RACE_MODES.find((mode) => mode.id === raceMode)?.description}
               </p>
               <div className="mt-6 flex flex-col items-center gap-3">
                 <button
@@ -1069,25 +1258,39 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 <div className="mb-4 flex items-center justify-between">
                   <h1 className="text-lg font-black sm:text-xl">Pudding Pup Speedway</h1>
                   <span className="rounded-full bg-white px-3 py-1 text-xs font-black text-caramel/60">
-                    {phase === "countdown" ? "Get set!" : phase === "results" ? "Race complete" : "Live race"}
+                    {phase === "countdown"
+                      ? "Get set!"
+                      : phase === "results"
+                        ? "Race complete"
+                        : RACE_MODES.find((mode) => mode.id === raceMode)?.label}
                   </span>
                 </div>
-                <TrackLane
-                  label={`${nickname} (you)`}
-                  emoji={getAvatar(avatar).emoji}
-                  progress={localProgress.progress}
-                  color="bg-pudding"
-                  wpm={myMetrics.wpm}
-                  streak={streak}
-                />
-                <TrackLane
-                  label={opponent?.nickname || "Your pal"}
-                  emoji={getAvatar(opponent?.avatar).emoji}
-                  progress={opponentProgress?.progress || 0}
-                  color="bg-blush"
-                  wpm={opponentProgress?.wpm || 0}
-                  streak={opponentProgress?.streak || 0}
-                />
+                {raceMode === "tug-of-war" ? (
+                  <TugOfWarTrack
+                    difference={tugDifference}
+                    playerName={nickname}
+                    opponentName={opponent?.nickname || "Your pal"}
+                  />
+                ) : (
+                  <>
+                    <TrackLane
+                      label={`${nickname} (you)`}
+                      emoji={getAvatar(avatar).emoji}
+                      progress={raceDuration !== null ? localWordProgress : localProgress.progress}
+                      color="bg-pudding"
+                      wpm={myMetrics.wpm}
+                      streak={streak}
+                    />
+                    <TrackLane
+                      label={opponent?.nickname || "Your pal"}
+                      emoji={getAvatar(opponent?.avatar).emoji}
+                      progress={raceDuration !== null ? opponentWordProgress : opponentProgress?.progress || 0}
+                      color="bg-blush"
+                      wpm={opponentProgress?.wpm || 0}
+                      streak={opponentProgress?.streak || 0}
+                    />
+                  </>
+                )}
               </section>
 
               <section
@@ -1096,7 +1299,8 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 onClick={() => canType && textareaRef.current?.focus()}
               >
                 <p className="mb-3 text-xs font-black uppercase tracking-[0.12em] text-caramel/50">
-                  Type the cozy passage <span className="normal-case tracking-normal">· Tap a character or use arrows to edit</span>
+                  {STORYBOOKS.find((story) => story.id === storybook)?.label} · {DIFFICULTIES[difficulty].label}
+                  <span className="normal-case tracking-normal"> · Tap a character or use arrows to edit</span>
                 </p>
                 <div aria-hidden="true" className="relative z-[1] whitespace-pre-wrap break-words font-mono text-base font-medium leading-[2] sm:text-lg">
                   {passage.split("").map((character, index) => {
@@ -1156,25 +1360,26 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                 {!canType && phase === "racing" && (
                   <div className="relative z-[1] mt-4 text-center">
                     <p className="text-sm font-black text-emerald-800" role="status">
-                      {raceMode === "timed-sprint"
+                      {raceDuration !== null
                         ? sprintEnds[participantId]
                           ? "Time’s up! Waiting for your pal’s final score…"
                           : "All done! Cheer on your pal until the timer ends."
-                        : `You finished! ${finishes[opponent?.participantId || ""] ? "Both pups made it!" : "Waiting for your pal…"}`}
+                        : raceMode === "sudden-death"
+                          ? "One typo! Your pal wins this round."
+                          : `You finished! ${finishes[opponent?.participantId || ""] ? "Both pups made it!" : "Waiting for your pal…"}`}
                     </p>
-                    {raceMode === "timed-sprint" && (
-                      <FairyTaleWaitScene />
-                    )}
+                    {raceDuration !== null && <FairyTaleWaitScene />}
                   </div>
                 )}
               </section>
 
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-4">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-4">
                 <StatPill label="WPM" value={String(myMetrics.wpm)} icon="⚡" />
                 <StatPill label="Accuracy" value={`${myMetrics.accuracy}%`} icon="🎯" />
+                <StatPill label="Correct words" value={String(myMetrics.correctWords)} icon="📖" />
                 <StatPill
-                  label={raceMode === "timed-sprint" ? "Time left" : "Time"}
-                  value={formatTime(raceMode === "timed-sprint" ? Math.max(0, 60_000 - elapsedMs) : elapsedMs)}
+                  label={raceDuration !== null ? "Time left" : "Time"}
+                  value={formatTime(raceDuration !== null ? Math.max(0, raceDuration - elapsedMs) : elapsedMs)}
                   icon="⏱️"
                 />
                 <StatPill label="Sweet Streak" value={`${streak} · best ${bestStreak}`} icon="⭐" />
@@ -1187,6 +1392,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                   winner={tied ? undefined : winner}
                   tied={tied}
                   raceMode={raceMode}
+                  matchWinnerId={matchWinnerId}
                   disconnected={players.length < 2}
                   wpmHistory={wpmHistory}
                   onPlayAgain={requestReplay}
@@ -1269,6 +1475,44 @@ function TrackLane({
   );
 }
 
+function TugOfWarTrack({
+  difference,
+  playerName,
+  opponentName,
+}: {
+  difference: number;
+  playerName: string;
+  opponentName: string;
+}) {
+  const clamped = Math.max(-5, Math.min(5, difference));
+  const position = 50 + clamped * 10;
+  return (
+    <div className="py-2">
+      <div className="mb-2 flex justify-between gap-2 text-xs font-black">
+        <span className="truncate">{playerName} 🐾</span>
+        <span className="truncate text-right">{opponentName} 🐾</span>
+      </div>
+      <div
+        aria-label={`Pudding tug-of-war. ${playerName} lead: ${Math.max(0, difference)} words. ${opponentName} lead: ${Math.max(0, -difference)} words.`}
+        className="relative h-14 overflow-hidden rounded-full border-[3px] border-caramel bg-white"
+        role="img"
+      >
+        <div className="absolute inset-y-0 left-0 bg-pudding/60 transition-[width] duration-300" style={{ width: `${position}%` }} />
+        <div className="absolute inset-y-0 right-0 bg-blush/50 transition-[width] duration-300" style={{ width: `${100 - position}%` }} />
+        <span
+          className="absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-3xl transition-[left] duration-300"
+          style={{ left: `${position}%` }}
+        >
+          🍮
+        </span>
+      </div>
+      <p className="mt-2 text-center text-xs font-black text-caramel/60">
+        First to pull the pudding 5 correct words wins!
+      </p>
+    </div>
+  );
+}
+
 function FairyTaleWaitScene() {
   const [storyIndex, setStoryIndex] = useState(0);
   const story = FAIRY_TALE_WAITING_STORIES[storyIndex];
@@ -1314,6 +1558,7 @@ function ResultsModal({
   winner,
   tied,
   raceMode,
+  matchWinnerId,
   disconnected,
   wpmHistory,
   onPlayAgain,
@@ -1324,14 +1569,19 @@ function ResultsModal({
   winner?: RaceFinish;
   tied: boolean;
   raceMode: RaceMode;
+  matchWinnerId: string | null;
   disconnected: boolean;
   wpmHistory: Record<string, number[]>;
   onPlayAgain: () => void;
   onSendEmote: (text: (typeof LOBBY_EMOTES)[number]) => void;
 }) {
-  const results = Object.values(finishes).sort((a, b) => raceMode === "timed-sprint"
-    ? compareSprintScores(b.metrics, a.metrics)
-    : a.finishedAt - b.finishedAt);
+  const results = Object.values(finishes).sort((a, b) => -compareRaceScores(
+    raceMode,
+    a.metrics,
+    b.metrics,
+    a.finishedAt,
+    b.finishedAt,
+  ));
   return (
     <div className="fixed inset-0 z-10 grid place-items-center bg-caramel/45 p-4" role="presentation">
       <section
@@ -1346,7 +1596,7 @@ function ResultsModal({
             ? "Your pal disconnected"
             : tied
               ? "A perfect tie!"
-              : `${players.find((player) => player.participantId === winner?.participantId)?.nickname || "A pup"} ${raceMode === "timed-sprint" ? "wins the sprint!" : "wins!"}`}
+              : `${players.find((player) => player.participantId === (matchWinnerId || winner?.participantId))?.nickname || "A pup"} ${RACE_MODES.find((mode) => mode.id === raceMode)?.label === "Classic Sprint" ? "wins the race!" : "wins!"}`}
         </h2>
         {disconnected ? (
           <p className="mt-1 font-bold text-caramel/65">This round ended early. You can try another or head home.</p>
@@ -1366,10 +1616,18 @@ function ResultsModal({
                   <p className="text-xs font-bold text-caramel/60">
                     {result.metrics.wpm} WPM · {result.metrics.accuracy}% accuracy · {formatTime(result.metrics.elapsedMs)}
                   </p>
-                  {raceMode === "timed-sprint" && (
+                  {(raceMode === "time-attack-30" || raceMode === "time-attack-60" || raceMode === "tug-of-war") && (
                     <p className="text-xs font-black text-caramel/70">
-                      {result.metrics.correctCharacters} correct · {result.metrics.errorCount} errors
+                      {result.metrics.correctWords} correct words · {result.metrics.errorCount} errors
                     </p>
+                  )}
+                  {raceMode === "accuracy-duel" && (
+                    <p className="text-xs font-black text-caramel/70">
+                      Duel score: {Math.round(result.metrics.wpm * result.metrics.accuracy / 100)}
+                    </p>
+                  )}
+                  {raceMode === "sudden-death" && result.participantId !== matchWinnerId && (
+                    <p className="text-xs font-black text-rose-700">Eliminated · first typo</p>
                   )}
                   <WpmSparkline
                     values={wpmHistory[result.participantId] || [result.metrics.wpm]}

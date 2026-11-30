@@ -31,7 +31,7 @@ A cozy, playful head-to-head typing game themed around a pudding pup in a beret.
 - `LiveStats` — WPM, accuracy, and elapsed time.
 - `RaceResults` — accessible modal with winner/tie state, final metrics, and replay action.
 - `RoomFooter` — leave-room action and connection status.
-- `AvatarPicker` — each player selects a racer; the host selects the shared passage category and race style.
+- `AvatarPicker` — each player selects a racer; the host independently selects storybook, difficulty, and game mode.
 - `EmoteBar`, `WpmSparkline`, and `CelebrationConfetti` — bounded preset interactions and lightweight CSS/SVG visuals.
 
 ## State and realtime model
@@ -39,18 +39,20 @@ A cozy, playful head-to-head typing game themed around a pudding pup in a beret.
 Use the Supabase browser client with Supabase Realtime Presence and Broadcast. Each browser instance gets a random participant ID stored for the lifetime of the room session; nickname is presentation-only.
 
 ### Presence
-Track participant ID, nickname, ready state, avatar, host status, the host's passage category, and the host's race mode. Limit a room to two active participants and reject nicknames that collide after case-folding and whitespace normalization. A departed participant releases their slot after Presence reports departure; show a reconnect/waiting state rather than leaving a phantom player indefinitely.
+Track participant ID, nickname, ready state, avatar, host status, and the host's selected storybook, difficulty, and race mode. Limit a room to two active participants and reject nicknames that collide after case-folding and whitespace normalization. A departed participant releases their slot after Presence reports departure; show a reconnect/waiting state rather than leaving a phantom player indefinitely.
 
 ### Broadcast event envelope
-Every event includes a protocol version, room code, round ID, sender participant ID, and event type. Validate shape and room/round identity before applying an event. Avoid sending typed text or keystrokes; progress consists of character index and derived metrics.
+Every event includes a protocol version, room code, round ID, sender participant ID, and event type. Validate shape and room/round identity before applying an event. Avoid sending typed text or keystrokes; progress consists of derived metrics.
 
 Events:
 - `player-state`: nickname and readiness updates.
-- `countdown`: shared countdown start time, passage, race mode, and round ID.
+- `countdown`: shared countdown start time, passage, storybook, difficulty, race mode, and round ID.
 - `race-start`: passage ID/content reference and shared start timestamp.
 - `progress`: character progress, correct-character/error counts, WPM, accuracy, and elapsed-time sample; throttle to at most one update per 200 ms per sender, with a final update on completion.
 - `finish`: completed-passage metrics and finish timestamp.
-- `sprint-end`: final metrics at the shared 60-second deadline.
+- `sprint-end`: final metrics at the selected 30- or 60-second deadline.
+- `eliminate`: eliminated-player and opponent metrics with the elimination timestamp.
+- `tug-win`: winner ID, both players' current metrics, and the finish timestamp.
 - `play-again`: new round request/state reset.
 - `emote`: one of four fixed supportive phrases; no free-text chat payload.
 
@@ -66,15 +68,16 @@ Broadcast is low-latency but not durable or authoritative. Design for honest cas
 - Completing every character position ends the race even when some characters are incorrect; errors affect accuracy rather than blocking the finish.
 - Keep each typed character in its passage position so players can move the cursor and correct an earlier typo without shifting or retyping the remaining passage.
 - Nicknames are unique within a room, compared case-insensitively after trimming and collapsing whitespace.
-- Players pick a racer avatar before readying up. The host chooses the shared passage category from Cozy Quotes, Bakery Recipes, or Fairy Tales.
-- Hosts can also choose First to finish or a 60-second timed sprint. Timed results compare correct-character totals first, then fewer errors; an exact score tie is shared.
-- In a timed sprint, completing the passage locks that player's input and shows a rotating, animated mini fairy tale while their pal keeps racing.
+- Players pick a racer avatar before readying up. The host independently chooses storybook, difficulty, and game mode. Story content is an original retelling based on traditional/public-domain sources, not a modern film adaptation.
+- Easy, medium, and hard passages target 35, 60, and 90 words. Easy simplifies selected vocabulary, removes punctuation, and lowercases text; medium uses the original passage; hard substitutes more challenging vocabulary and retains capitalization and punctuation.
+- Classic Sprint ranks by completion time, then accuracy. Time Attack (30/60 seconds) scores completed correct words, then WPM, then accuracy; early finishers lock input and can watch a small animated story while waiting.
+- Sudden Death ends immediately on one typo. Accuracy Duel ranks by WPM multiplied by accuracy. Word Tug-of-War moves a shared marker by completed correct words and ends at a five-word lead, or compares totals after both complete the passage.
 - Sweet Streak counts consecutive correct character entries, resets on an incorrect entry, and adds avatar sparkles at 15, 30, and 50.
 - Results show a compact SVG WPM history for each player. Sample progress locally and from throttled broadcast messages.
 - Sound effects and the very soft, synthesized music-box ambience are separate, opt-in browser controls; do not play audio before an explicit user gesture.
 - Finish celebrations use short CSS animation and lightweight falling emoji; respect reduced-motion settings. Lobby/results emotes use a fixed allowlist.
 - Progress is clamped between zero and passage length. A completed passage emits an immediate final update regardless of throttle timing.
-- In First to finish mode, compare completion times for winner/tie after both players finish. In timed mode, wait until each client broadcasts its 60-second final metrics before comparing scores. If a player disconnects during a race, show an opponent-disconnected outcome and permit replay or exit.
+- In modes that require both racers to finish, wait for both final metrics before comparing scores. Timed modes wait for both deadline events. Sudden Death and Tug-of-War end as soon as their winning condition is reached. If a player disconnects during a race, show an opponent-disconnected outcome and permit replay or exit.
 - On channel failure/reconnect, rejoin and reconstruct the visible state from Presence and the latest available broadcasts when possible; explain when a race cannot be recovered.
 
 ## Responsive interaction details

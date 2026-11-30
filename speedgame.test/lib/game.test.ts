@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateMetrics,
+  calculateCorrectWords,
   calculateSlotMetrics,
   clearTypedCharacterAt,
-  compareSprintScores,
+  compareRaceScores,
+  DIFFICULTIES,
+  getPassage,
+  getRaceDuration,
+  getTugWinner,
   hasNicknameConflict,
   isPassageComplete,
   getStreakMilestone,
@@ -11,9 +16,10 @@ import {
   nextStreak,
   normalizeRoomCode,
   parseRaceMessage,
-  PASSAGE_CATEGORIES,
+  RACE_MODES,
   type PlayerPresence,
   ROOM_CODE_PATTERN,
+  STORYBOOKS,
   setTypedCharacterAt,
   toSparklinePoints,
 } from "./game";
@@ -28,6 +34,7 @@ describe("calculateMetrics", () => {
       streak: 0,
       correctCharacters: 5,
       errorCount: 0,
+      correctWords: 1,
     });
   });
 
@@ -40,6 +47,7 @@ describe("calculateMetrics", () => {
       streak: 0,
       correctCharacters: 4,
       errorCount: 1,
+      correctWords: 0,
     });
   });
 
@@ -52,6 +60,7 @@ describe("calculateMetrics", () => {
       streak: 0,
       correctCharacters: 0,
       errorCount: 0,
+      correctWords: 0,
     });
   });
 });
@@ -66,10 +75,63 @@ describe("room code normalization", () => {
 });
 
 describe("fairy-tale passages", () => {
-  it("offers fairy tales instead of code snippets", () => {
-    expect(PASSAGE_CATEGORIES.fairyTales.label).toBe("Fairy Tales");
-    expect(PASSAGE_CATEGORIES.fairyTales.passages.length).toBeGreaterThan(0);
-    expect(Object.keys(PASSAGE_CATEGORIES)).not.toContain("code");
+  it("provides easy, medium, and hard lengths with progressively richer text", () => {
+    const easy = getPassage("goldilocks", "easy");
+    const medium = getPassage("goldilocks", "medium");
+    const hard = getPassage("goldilocks", "hard");
+    expect(easy.split(/\s+/)).toHaveLength(DIFFICULTIES.easy.wordCount);
+    expect(medium.split(/\s+/)).toHaveLength(DIFFICULTIES.medium.wordCount);
+    expect(hard.split(/\s+/)).toHaveLength(DIFFICULTIES.hard.wordCount);
+    expect(easy).toBe(easy.toLowerCase());
+    expect(easy).not.toMatch(/[.,!?;:]/);
+    expect(STORYBOOKS.some((story) => story.id === "little-mermaid")).toBe(true);
+  });
+
+  it("chooses a fresh public-domain story for a random mix and supports all selected modes", () => {
+    expect(getPassage("random", "medium").split(/\s+/)).toHaveLength(60);
+    expect(RACE_MODES.map((mode) => mode.id)).toHaveLength(6);
+    expect(getRaceDuration("time-attack-30")).toBe(30_000);
+    expect(getRaceDuration("time-attack-60")).toBe(60_000);
+    expect(getRaceDuration("classic-sprint")).toBeNull();
+  });
+
+  it("provides a 90-word hard passage for every selectable storybook", () => {
+    for (const story of STORYBOOKS) {
+      expect(getPassage(story.id, "hard").split(/\s+/), story.label).toHaveLength(90);
+    }
+  });
+
+  it("counts only fully correct words", () => {
+    expect(calculateCorrectWords(["c", "a", "t", " ", "d", "o", "g"], "cat dog")).toBe(2);
+    expect(calculateCorrectWords(["c", "a", "x", " ", "d", "o", "g"], "cat dog")).toBe(1);
+  });
+
+  it("adapts vocabulary and formatting to the selected difficulty", () => {
+    const easy = getPassage("goldilocks", "easy");
+    const medium = getPassage("goldilocks", "medium");
+    const hard = getPassage("goldilocks", "hard");
+    expect(easy).toContain("walked");
+    expect(easy).not.toMatch(/[A-Z.,!?;:]/);
+    expect(medium).toContain("wandered");
+    expect(medium).toMatch(/[A-Z]/);
+    expect(medium).toMatch(/[.,!?;:]/);
+    expect(hard).toContain("arrived");
+    expect(hard).toContain("discovered");
+  });
+
+  it("ends Tug-of-War at a five-word lead and waits below the threshold", () => {
+    expect(getTugWinner(4, "player-1", "player-2")).toBeNull();
+    expect(getTugWinner(5, "player-1", "player-2")).toBe("player-1");
+    expect(getTugWinner(-5, "player-1", "player-2")).toBe("player-2");
+    expect(getTugWinner(-5, "player-1", undefined)).toBeNull();
+  });
+
+  it("returns a tie when both players have the same mode score", () => {
+    const metrics = calculateMetrics("abcde", "abcde", 60_000);
+    expect(compareRaceScores("time-attack-30", metrics, metrics, 0, 0)).toBe(0);
+    expect(compareRaceScores("accuracy-duel", metrics, metrics, 0, 0)).toBe(0);
+    expect(compareRaceScores("tug-of-war", metrics, metrics, 0, 0)).toBe(0);
+    expect(compareRaceScores("classic-sprint", metrics, metrics, 20_000, 20_000)).toBe(0);
   });
 });
 
@@ -86,6 +148,7 @@ describe("slot-based typing", () => {
       streak: 0,
       correctCharacters: 4,
       errorCount: 1,
+      correctWords: 0,
     });
   });
 
@@ -111,8 +174,9 @@ describe("slot-based typing", () => {
         ready: false,
         host: true,
         avatar: "pompompurin",
-        category: "quotes",
-        raceMode: "finish-first",
+        storybook: "random",
+        difficulty: "easy",
+        raceMode: "classic-sprint",
       },
     ];
     expect(hasNicknameConflict(players, "player-2", "puddingpal")).toBe(true);
@@ -120,15 +184,12 @@ describe("slot-based typing", () => {
     expect(hasNicknameConflict(players, "player-1", "PuddingPal")).toBe(false);
   });
 
-  it("uses correct characters first and fewer errors as the sprint tiebreaker", () => {
+  it("scores time attack by correct words then WPM, accuracy duel by WPM times accuracy, and classic by finish time", () => {
     const accurate = calculateMetrics("abcde", "abcde", 60_000);
     const moreErrors = calculateMetrics("abxde", "abcde", 60_000);
-    expect(compareSprintScores(accurate, moreErrors)).toBeGreaterThan(0);
-    expect(compareSprintScores(moreErrors, accurate)).toBeLessThan(0);
-    const sameCorrectFewerErrors = calculateMetrics("ab", "abcde", 60_000);
-    const sameCorrectMoreErrors = calculateMetrics("abx", "abcde", 60_000);
-    expect(compareSprintScores(sameCorrectFewerErrors, sameCorrectMoreErrors)).toBeGreaterThan(0);
-    expect(compareSprintScores(sameCorrectFewerErrors, { ...sameCorrectFewerErrors })).toBe(0);
+    expect(compareRaceScores("time-attack-60", accurate, moreErrors, 0, 0)).toBeGreaterThan(0);
+    expect(compareRaceScores("accuracy-duel", accurate, moreErrors, 0, 0)).toBeGreaterThan(0);
+    expect(compareRaceScores("classic-sprint", accurate, moreErrors, 10, 20)).toBeGreaterThan(0);
   });
 
   it("tracks sweet streak milestones and builds a speed graph", () => {
@@ -144,6 +205,17 @@ describe("slot-based typing", () => {
 });
 
 describe("parseRaceMessage", () => {
+  const metrics = {
+    wpm: 42,
+    accuracy: 96,
+    elapsedMs: 15_000,
+    progress: 0.5,
+    streak: 8,
+    correctCharacters: 42,
+    errorCount: 2,
+    correctWords: 7,
+  };
+
   it("accepts a valid message for the current room", () => {
     const message = {
       version: 1,
@@ -159,9 +231,50 @@ describe("parseRaceMessage", () => {
         streak: 8,
         correctCharacters: 42,
         errorCount: 2,
+        correctWords: 7,
       },
     };
     expect(parseRaceMessage(message, "ABCD")).toEqual(message);
+  });
+
+  it("validates the final metrics carried by Sudden Death and Tug-of-War results", () => {
+    const base = {
+      version: 1,
+      roomCode: "ABCD",
+      roundId: "round-1",
+      senderId: "player-2",
+    };
+    expect(
+      parseRaceMessage(
+        {
+          ...base,
+          type: "eliminate",
+          metrics,
+          winnerMetrics: metrics,
+          finishedAt: 20_000,
+        },
+        "ABCD",
+      ),
+    ).not.toBeNull();
+    expect(
+      parseRaceMessage(
+        {
+          ...base,
+          type: "tug-win",
+          winnerId: "player-2",
+          metrics,
+          opponentMetrics: metrics,
+          finishedAt: 20_000,
+        },
+        "ABCD",
+      ),
+    ).not.toBeNull();
+    expect(
+      parseRaceMessage(
+        { ...base, type: "eliminate", metrics, finishedAt: 20_000 },
+        "ABCD",
+      ),
+    ).toBeNull();
   });
 
   it("rejects malformed or cross-room messages", () => {
@@ -180,7 +293,7 @@ describe("parseRaceMessage", () => {
     ).toBeNull();
   });
 
-  it("accepts a synchronized timed-sprint countdown", () => {
+  it("accepts a synchronized long-passage countdown", () => {
     const message = {
       version: 1,
       roomCode: "ABCD",
@@ -189,7 +302,9 @@ describe("parseRaceMessage", () => {
       type: "countdown",
       passage: "A little fox followed a star.",
       startAt: 1_800_000_000_000,
-      raceMode: "timed-sprint",
+      raceMode: "time-attack-60",
+      storybook: "little-mermaid",
+      difficulty: "hard",
     };
     expect(parseRaceMessage(message, "ABCD")).toEqual(message);
   });
