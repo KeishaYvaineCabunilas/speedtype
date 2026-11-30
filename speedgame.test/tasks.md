@@ -21,6 +21,7 @@
 ## Phase 4: Results and polish
 - [x] Implement results modal, winner/tie/disconnect outcomes, final metrics, and Play Again reset.
 - [x] Complete mobile behavior, keyboard focus/accessibility, reduced-motion handling, and error feedback.
+- [x] Allow players to finish with typos, correct individual characters without shifting the remaining passage, and reject duplicate room nicknames.
 - [ ] Add or complete automated tests for state transitions and essential room interactions.
 
 ## Phase 5: Verification

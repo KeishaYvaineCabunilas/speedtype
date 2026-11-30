@@ -6,9 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
-  type FormEvent,
   type KeyboardEvent,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -16,12 +16,17 @@ import Link from "next/link";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { PupMark } from "@/components/home-screen";
 import {
-  calculateMetrics,
+  calculateSlotMetrics,
+  clearTypedCharacterAt,
+  hasNicknameConflict,
+  isPassageComplete,
   makeRoomCode,
+  normalizeNickname,
   normalizeRoomCode,
   parseRaceMessage,
   PASSAGES,
   ROOM_CODE_PATTERN,
+  setTypedCharacterAt,
   type PlayerPresence,
   type RaceFinish,
   type RaceMessage,
@@ -46,7 +51,8 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const [roundId, setRoundId] = useState("");
   const [countdownAt, setCountdownAt] = useState(0);
   const [goVisible, setGoVisible] = useState(false);
-  const [typedText, setTypedText] = useState("");
+  const [typedCharacters, setTypedCharacters] = useState<string[]>([]);
+  const [cursorIndex, setCursorIndex] = useState(0);
   const [clockNow, setClockNow] = useState(0);
   const [progress, setProgress] = useState<Record<string, PlayerProgress>>({});
   const [finishes, setFinishes] = useState<Record<string, RaceFinish>>({});
@@ -54,22 +60,19 @@ export function RoomGame({ code: rawCode }: { code: string }) {
   const channelRef = useRef<RealtimeChannel | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const roundIdRef = useRef("");
+  const cursorIndexRef = useRef(0);
   const lastBroadcastAt = useRef(0);
   const countdownScheduled = useRef(false);
   const finishedRef = useRef(false);
-  const typedRef = useRef(typedText);
+  const typedCharactersRef = useRef<string[]>([]);
   const playersRef = useRef(players);
   const phaseRef = useRef(phase);
 
   useEffect(() => {
     setParticipantId(crypto.randomUUID());
-    setNickname(window.sessionStorage.getItem("pudding-racer:nickname") || "PuddingPal");
+    setNickname(normalizeNickname(window.sessionStorage.getItem("pudding-racer:nickname") || "PuddingPal"));
     setIsHost(new URLSearchParams(window.location.search).get("create") === "1");
   }, []);
-
-  useEffect(() => {
-    typedRef.current = typedText;
-  }, [typedText]);
 
   useEffect(() => {
     playersRef.current = players;
@@ -130,6 +133,13 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       const hasOpponent = current.some((player) => player.participantId !== participantId);
       setPlayers(current);
 
+      if (hasNicknameConflict(current, participantId, nickname)) {
+        setPhase("error");
+        setNotice("Someone in this room already has that nickname. Go back and choose a different one.");
+        void channel.untrack();
+        return;
+      }
+
       if (current.length > 2) {
         setPhase("error");
         setNotice("This race already has two players. Ask your pal for another room.");
@@ -153,8 +163,10 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         setRoundId(message.roundId);
         setPassage(message.passage);
         setCountdownAt(message.startAt);
-        setTypedText("");
-        typedRef.current = "";
+        typedCharactersRef.current = [];
+        setTypedCharacters([]);
+        cursorIndexRef.current = 0;
+        setCursorIndex(0);
         setProgress({});
         setFinishes({});
         finishedRef.current = false;
@@ -181,8 +193,10 @@ export function RoomGame({ code: rawCode }: { code: string }) {
         countdownScheduled.current = false;
         setPhase("lobby");
         setPassage("");
-        setTypedText("");
-        typedRef.current = "";
+        typedCharactersRef.current = [];
+        setTypedCharacters([]);
+        cursorIndexRef.current = 0;
+        setCursorIndex(0);
         setCountdownAt(0);
         setGoVisible(false);
         setProgress({});
@@ -199,10 +213,17 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       if (status === "SUBSCRIBED") {
         const existing = Object.values(channel.presenceState<PlayerPresence>()).flat();
         const someoneAlreadyHere = existing.some((player) => player.participantId !== participantId);
+        const duplicateNickname = hasNicknameConflict(existing, participantId, nickname);
 
         if (isHost && someoneAlreadyHere) {
           setPhase("error");
           setNotice("That room code is already in use. Go back and create a fresh race.");
+          await channel.unsubscribe();
+          return;
+        }
+        if (duplicateNickname) {
+          setPhase("error");
+          setNotice("Someone in this room already has that nickname. Go back and choose a different one.");
           await channel.unsubscribe();
           return;
         }
@@ -297,8 +318,10 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       setRoundId(nextRoundId);
       setPassage(nextPassage);
       setCountdownAt(startAt);
-      setTypedText("");
-      typedRef.current = "";
+      typedCharactersRef.current = [];
+      setTypedCharacters([]);
+      cursorIndexRef.current = 0;
+      setCursorIndex(0);
       setProgress({});
       setFinishes({});
       finishedRef.current = false;
@@ -325,16 +348,19 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     ? Math.max(0, (phase === "racing" ? clockNow : Date.now()) - countdownAt)
     : 0;
   const myMetrics = useMemo(
-    () => calculateMetrics(typedText, passage, elapsedMs),
-    [elapsedMs, passage, typedText],
+    () => calculateSlotMetrics(typedCharacters, passage, elapsedMs),
+    [elapsedMs, passage, typedCharacters],
   );
 
   useEffect(() => {
     if (phase !== "racing" || !passage || !participantId) return;
     const now = Date.now();
-    const metrics = calculateMetrics(typedRef.current, passage, Math.max(0, now - countdownAt));
-    const completed = typedRef.current.length >= passage.length &&
-      passage.split("").every((character, index) => typedRef.current[index] === character);
+    const metrics = calculateSlotMetrics(
+      typedCharactersRef.current,
+      passage,
+      Math.max(0, now - countdownAt),
+    );
+    const completed = isPassageComplete(typedCharactersRef.current, passage);
 
     if (completed && !finishedRef.current) {
       finishedRef.current = true;
@@ -373,7 +399,7 @@ export function RoomGame({ code: rawCode }: { code: string }) {
       });
     }, wait);
     return () => window.clearTimeout(timer);
-  }, [code, countdownAt, participantId, passage, phase, roundId, send, typedText]);
+  }, [code, countdownAt, participantId, passage, phase, roundId, send, typedCharacters]);
 
   useEffect(() => {
     if (phase !== "racing" || Object.keys(finishes).length < 2) return;
@@ -401,11 +427,68 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     }
   }
 
-  function handleTyping(event: FormEvent<HTMLTextAreaElement>) {
+  function recordCharacter(character: string) {
+    if (phase !== "racing" || finishedRef.current || cursorIndexRef.current >= passage.length) return;
+    const next = setTypedCharacterAt(
+      typedCharactersRef.current,
+      cursorIndexRef.current,
+      character,
+    );
+    typedCharactersRef.current = next;
+    setTypedCharacters(next);
+    cursorIndexRef.current += 1;
+    setCursorIndex(cursorIndexRef.current);
+  }
+
+  function clearCharacter(index: number) {
+    const next = clearTypedCharacterAt(typedCharactersRef.current, index);
+    typedCharactersRef.current = next;
+    setTypedCharacters(next);
+  }
+
+  function moveCursor(index: number) {
+    cursorIndexRef.current = Math.max(0, Math.min(passage.length, index));
+    setCursorIndex(cursorIndexRef.current);
+  }
+
+  function handleTyping(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (phase !== "racing" || finishedRef.current) return;
-    const candidate = event.currentTarget.value.slice(0, passage.length);
-    typedRef.current = candidate;
-    setTypedText(candidate);
+
+    if ((event.ctrlKey || event.metaKey) && ["c", "v", "x"].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      moveCursor(cursorIndexRef.current - 1);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      moveCursor(cursorIndexRef.current + 1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      moveCursor(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      moveCursor(passage.length);
+    } else if (event.key === "Backspace") {
+      event.preventDefault();
+      const previousIndex = cursorIndexRef.current - 1;
+      clearCharacter(previousIndex);
+      moveCursor(previousIndex);
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      clearCharacter(cursorIndexRef.current);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      recordCharacter("\n");
+    } else if (event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      recordCharacter(event.key);
+    }
+  }
+
+  function handleTypingInput(event: ChangeEvent<HTMLTextAreaElement>) {
+    const input = event.currentTarget.value;
+    event.currentTarget.value = "";
+    for (const character of Array.from(input)) recordCharacter(character);
   }
 
   function blockClipboard(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -414,12 +497,6 @@ export function RoomGame({ code: rawCode }: { code: string }) {
 
   function blockDrop(event: DragEvent<HTMLTextAreaElement>) {
     event.preventDefault();
-  }
-
-  function blockClipboardKeys(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if ((event.ctrlKey || event.metaKey) && ["v", "x"].includes(event.key.toLowerCase())) {
-      event.preventDefault();
-    }
   }
 
   function requestReplay() {
@@ -435,8 +512,10 @@ export function RoomGame({ code: rawCode }: { code: string }) {
     };
     setPhase("lobby");
     setPassage("");
-    setTypedText("");
-    typedRef.current = "";
+    typedCharactersRef.current = [];
+    setTypedCharacters([]);
+    cursorIndexRef.current = 0;
+    setCursorIndex(0);
     setProgress({});
     setFinishes({});
     finishedRef.current = false;
@@ -586,19 +665,28 @@ export function RoomGame({ code: rawCode }: { code: string }) {
 
               <section
                 aria-label="Typing passage"
-                className="relative min-h-40 cursor-text rounded-[1.8rem] border-[3px] border-caramel bg-white p-5 shadow-[0_5px_0_#5C3A21] sm:p-7"
+                className="relative min-h-40 cursor-text rounded-[1.8rem] border-[3px] border-caramel bg-white p-5 shadow-[0_5px_0_#5C3A21] focus-within:ring-4 focus-within:ring-pudding/30 sm:p-7"
                 onClick={() => canType && textareaRef.current?.focus()}
               >
-                <p className="mb-3 text-xs font-black uppercase tracking-[0.18em] text-caramel/50">Type the cozy passage</p>
-                <div aria-hidden="true" className="pointer-events-none relative z-[1] whitespace-pre-wrap break-words font-mono text-base font-medium leading-[2] sm:text-lg">
+                <p className="mb-3 text-xs font-black uppercase tracking-[0.12em] text-caramel/50">
+                  Type the cozy passage <span className="normal-case tracking-normal">· Tap a character or use arrows to edit</span>
+                </p>
+                <div aria-hidden="true" className="relative z-[1] whitespace-pre-wrap break-words font-mono text-base font-medium leading-[2] sm:text-lg">
                   {passage.split("").map((character, index) => {
-                    const hasTyped = index < typedText.length;
-                    const correct = hasTyped && typedText[index] === character;
-                    const active = index === typedText.length && canType;
+                    const typedCharacter = typedCharacters[index] || "";
+                    const hasTyped = typedCharacter !== "";
+                    const correct = hasTyped && typedCharacter === character;
+                    const active = index === cursorIndex && canType;
                     return (
                       <span
                         className={`${correct ? "rounded bg-emerald-100 text-emerald-800" : hasTyped ? "rounded bg-rose-100 text-rose-800 underline decoration-2" : "text-caramel/70"} ${active ? "rounded bg-pudding/60 text-caramel ring-2 ring-pudding" : ""}`}
                         key={`${index}-${character}`}
+                        onClick={() => {
+                          if (canType) {
+                            moveCursor(index);
+                            textareaRef.current?.focus();
+                          }
+                        }}
                       >
                         {character === " " ? "\u00a0" : character}
                       </span>
@@ -626,17 +714,17 @@ export function RoomGame({ code: rawCode }: { code: string }) {
                   autoCorrect="off"
                   className="typing-capture rounded-[1.5rem]"
                   disabled={!canType}
-                  onChange={handleTyping}
+                  onChange={handleTypingInput}
                   onContextMenu={(event) => event.preventDefault()}
                   onCopy={blockClipboard}
                   onCut={blockClipboard}
                   onDrop={blockDrop}
-                  onKeyDown={blockClipboardKeys}
+                  onKeyDown={handleTyping}
                   onPaste={blockClipboard}
                   ref={textareaRef}
                   spellCheck={false}
                   tabIndex={canType ? 0 : -1}
-                  value={typedText}
+                  value=""
                 />
                 {!canType && phase === "racing" && (
                   <p className="relative z-[1] mt-4 text-center text-sm font-black text-emerald-800" role="status">

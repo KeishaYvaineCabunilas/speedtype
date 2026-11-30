@@ -59,6 +59,9 @@ Broadcast is low-latency but not durable or authoritative. Design for honest cas
 - The countdown begins after both are present and ready; unready/leave before the start cancels it.
 - The race starts against a shared timestamp to reduce client clock drift.
 - WPM is based on correctly typed characters divided by elapsed minutes (standard five characters per word); accuracy is correct keystrokes divided by total attempted keystrokes.
+- Completing every character position ends the race even when some characters are incorrect; errors affect accuracy rather than blocking the finish.
+- Keep each typed character in its passage position so players can move the cursor and correct an earlier typo without shifting or retyping the remaining passage.
+- Nicknames are unique within a room, compared case-insensitively after trimming and collapsing whitespace.
 - Progress is clamped between zero and passage length. A completed passage emits an immediate final update regardless of throttle timing.
 - When both results arrive, compare completion times for winner/tie. If a player disconnects during a race, show an opponent-disconnected outcome and permit replay or exit.
 - On channel failure/reconnect, rejoin and reconstruct the visible state from Presence and the latest available broadcasts when possible; explain when a race cannot be recovered.

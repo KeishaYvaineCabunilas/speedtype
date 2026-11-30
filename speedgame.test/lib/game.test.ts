@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateMetrics,
+  calculateSlotMetrics,
+  clearTypedCharacterAt,
+  hasNicknameConflict,
+  isPassageComplete,
+  normalizeNickname,
   normalizeRoomCode,
   parseRaceMessage,
   ROOM_CODE_PATTERN,
+  setTypedCharacterAt,
 } from "./game";
 
 describe("calculateMetrics", () => {
@@ -41,6 +47,43 @@ describe("room code normalization", () => {
     expect(code).toBe("AB2D");
     expect(ROOM_CODE_PATTERN.test(code)).toBe(true);
     expect(ROOM_CODE_PATTERN.test("A-B")).toBe(false);
+  });
+});
+
+describe("slot-based typing", () => {
+  it("finishes a fully typed passage even when some characters are incorrect", () => {
+    expect(isPassageComplete(["h", "x", "l", "l", "o"], "hello")).toBe(true);
+    expect(
+      calculateSlotMetrics(["h", "x", "l", "l", "o"], "hello", 30_000),
+    ).toEqual({
+      wpm: 2,
+      accuracy: 80,
+      elapsedMs: 30_000,
+      progress: 1,
+    });
+  });
+
+  it("keeps a passage incomplete when a character slot is empty", () => {
+    expect(isPassageComplete(["h", "", "l"], "hello")).toBe(false);
+  });
+
+  it("replaces or clears one character without shifting the remaining passage", () => {
+    const typed = ["h", "x", "l", "l", "o"];
+    expect(setTypedCharacterAt(typed, 1, "e")).toEqual(["h", "e", "l", "l", "o"]);
+    expect(clearTypedCharacterAt(typed, 1)).toEqual(["h", "", "l", "l", "o"]);
+  });
+
+  it("normalizes nicknames for duplicate checks", () => {
+    expect(normalizeNickname("  Pudding   Pal ")).toBe("Pudding Pal");
+    expect(normalizeNickname("PuddingPal").toLowerCase()).toBe(
+      normalizeNickname("puddingpal").toLowerCase(),
+    );
+    const players = [
+      { participantId: "player-1", nickname: "PuddingPal", ready: false, host: true },
+    ];
+    expect(hasNicknameConflict(players, "player-2", "puddingpal")).toBe(true);
+    expect(hasNicknameConflict(players, "player-2", "CaramelPup")).toBe(false);
+    expect(hasNicknameConflict(players, "player-1", "PuddingPal")).toBe(false);
   });
 });
 

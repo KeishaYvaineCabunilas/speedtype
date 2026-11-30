@@ -87,6 +87,76 @@ export function calculateMetrics(
   };
 }
 
+export function calculateSlotMetrics(
+  typedCharacters: readonly string[],
+  passage: string,
+  elapsedMs: number,
+): RaceMetrics {
+  let attempted = 0;
+  let correct = 0;
+
+  typedCharacters.slice(0, passage.length).forEach((character, index) => {
+    if (character === "") return;
+    attempted += 1;
+    if (character === passage[index]) correct += 1;
+  });
+
+  const elapsedMinutes = Math.max(elapsedMs, 1) / 60_000;
+  return {
+    wpm: Math.round(correct / 5 / elapsedMinutes),
+    accuracy: attempted === 0 ? 100 : Math.round((correct / attempted) * 100),
+    elapsedMs: Math.max(0, Math.round(elapsedMs)),
+    progress: passage.length === 0 ? 0 : attempted / passage.length,
+  };
+}
+
+export function isPassageComplete(typedCharacters: readonly string[], passage: string): boolean {
+  return (
+    passage.length > 0 &&
+    typedCharacters.length >= passage.length &&
+    passage.split("").every((_, index) => Boolean(typedCharacters[index]))
+  );
+}
+
+export function setTypedCharacterAt(
+  typedCharacters: readonly string[],
+  index: number,
+  character: string,
+): string[] {
+  if (index < 0) return [...typedCharacters];
+  const next = [...typedCharacters];
+  while (next.length <= index) next.push("");
+  next[index] = character;
+  return next;
+}
+
+export function clearTypedCharacterAt(
+  typedCharacters: readonly string[],
+  index: number,
+): string[] {
+  if (index < 0 || index >= typedCharacters.length) return [...typedCharacters];
+  const next = [...typedCharacters];
+  next[index] = "";
+  return next;
+}
+
+export function normalizeNickname(value: string): string {
+  return value.trim().replace(/\s+/g, " ").slice(0, 18);
+}
+
+export function hasNicknameConflict(
+  players: readonly PlayerPresence[],
+  participantId: string,
+  nickname: string,
+): boolean {
+  const nicknameKey = normalizeNickname(nickname).toLowerCase();
+  return players.some(
+    (player) =>
+      player.participantId !== participantId &&
+      normalizeNickname(player.nickname).toLowerCase() === nicknameKey,
+  );
+}
+
 export function makeRoomCode(): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const bytes = new Uint8Array(4);
